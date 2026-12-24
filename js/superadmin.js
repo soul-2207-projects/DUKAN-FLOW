@@ -56,6 +56,7 @@ async function render() {
       <div class="activation-pin-row"><div><small>SHOP ACTIVATION PIN</small><code>${esc(shop.activation_pin || "Not set")}</code></div><button class="btn btn-outline" type="button" data-copy-activation-pin="${esc(shop.activation_pin || "")}" ${shop.activation_pin ? "" : "disabled"}>Copy PIN</button></div>
       <div class="order-actions">
         <button class="btn btn-outline" data-edit> Edit Shop</button>
+        <button class="btn ${shop.online_payment_enabled === true ? "btn-success-outline" : "btn-outline"}" type="button" data-online-payment aria-pressed="${shop.online_payment_enabled === true}">Online Payment: ${shop.online_payment_enabled === true ? "ON" : "OFF"}</button>
         <button class="btn ${shop.subscription_status === "paused" ? "btn-success-outline" : ["active", "trial"].includes(shop.subscription_status) ? "btn-danger-outline" : "btn-outline"}" data-pause ${["active", "trial", "paused"].includes(shop.subscription_status) ? "" : "disabled"}>${shop.subscription_status === "paused" ? "Activate Shop" : ["active", "trial"].includes(shop.subscription_status) ? "Deactivate Shop" : "Expired"}</button>
         <button class="btn btn-outline" data-extend>Extend +30 Days</button>
         <a class="btn btn-outline" style="text-align:center;text-decoration:none" href="index.html?shop=${encodeURIComponent(shop.slug)}" target="_blank">Open Storefront</a>
@@ -64,6 +65,7 @@ async function render() {
     </article>`).join("") || `<div class="empty-state">No shops onboarded</div>`;
   document.querySelectorAll("[data-shop]").forEach((card) => {
     card.querySelector("[data-edit]").addEventListener("click", () => openEditShop(rows.find((item) => item.id === card.dataset.shop)));
+    card.querySelector("[data-online-payment]").addEventListener("click", (event) => toggleOnlinePayment(card.dataset.shop, event.currentTarget));
     card.querySelector("[data-pause]").addEventListener("click", () => togglePause(card.dataset.shop));
     card.querySelector("[data-extend]").addEventListener("click", () => extendShop(card.dataset.shop));
     card.querySelector("[data-shop-tools]").addEventListener("click", () => openShopTools(rows.find((item) => item.id === card.dataset.shop)));
@@ -72,6 +74,35 @@ async function render() {
     copyActivationPin(button.dataset.copyActivationPin);
   }));
   bindLogoFallbacks(document.querySelector("#shops-list"), rows);
+}
+
+async function toggleOnlinePayment(id, button) {
+  button.disabled = true;
+  const { data: shop, error: fetchError } = await supabase.from("shops")
+    .select("name,online_payment_enabled")
+    .eq("id", id)
+    .single();
+  if (fetchError) {
+    button.disabled = false;
+    return toast(fetchError.message, "error");
+  }
+  if (!shop) {
+    button.disabled = false;
+    return toast("Shop not found.", "error");
+  }
+
+  const enabled = shop.online_payment_enabled !== true;
+  const { error } = await supabase.from("shops")
+    .update({ online_payment_enabled: enabled })
+    .eq("id", id)
+    .select("id")
+    .single();
+  if (error) {
+    button.disabled = false;
+    return toast(error.message, "error");
+  }
+  toast(`${shop.name}: online payments ${enabled ? "enabled" : "disabled"}`);
+  await render();
 }
 
 async function togglePause(id) {

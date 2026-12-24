@@ -57,7 +57,7 @@ async function loadShop() {
   app.innerHTML = `<main class="store-main"><div class="skeleton"></div></main>`;
   const { data, error } = await supabase
     .from("shops")
-    .select("id,name,slug,shop_type,whatsapp_number,upi_id,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner")
+    .select("id,name,slug,shop_type,whatsapp_number,upi_id,online_payment_enabled,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner")
     .eq("slug", slug)
     .maybeSingle();
   if (error || !data) return renderShopUnavailable();
@@ -332,8 +332,8 @@ function openCheckoutWithValues(customer) {
         <div class="checkout-summary-row checkout-final-row"><strong>Final Total</strong><strong id="checkout-final-total">${formatINR(subtotal)}</strong></div>
       </div>
       <div class="checkout-actions">
-        <button class="btn btn-primary btn-wide" type="submit" data-order-action="upi-whatsapp" ${rows.length && shop.upi_id ? "" : "disabled"}>${shop.upi_id ? "Pay via UPI &amp; Share on WhatsApp" : "UPI unavailable for this shop"}</button>
-        <button class="btn btn-outline btn-wide" type="submit" data-order-action="cod-whatsapp" ${rows.length ? "" : "disabled"}>Cash on Delivery &amp; Share on WhatsApp</button>
+        ${shop.online_payment_enabled === true ? `<button class="btn btn-primary btn-wide" type="submit" data-order-action="upi-whatsapp" ${rows.length && shop.upi_id ? "" : "disabled"}>${shop.upi_id ? "Pay Online (UPI) &amp; Share on WhatsApp" : "Online payment unavailable"}</button>` : ""}
+        <button class="btn btn-outline btn-wide" type="submit" data-order-action="cod-whatsapp" ${rows.length ? "" : "disabled"}>Order &amp; Share on WhatsApp (COD)</button>
         <button class="btn btn-outline btn-wide" type="submit" data-order-action="save-bill" ${rows.length ? "" : "disabled"}>Save / Download Bill</button>
       </div>
     </form>`);
@@ -455,6 +455,12 @@ async function placeOrder(event) {
   const phone = String(form.get("phone"));
   if (!/^\d{10}$/.test(phone)) return toast("Enter a valid 10-digit phone number", "error");
   const action = event.submitter?.dataset.orderAction || "cod-whatsapp";
+  if (action === "upi-whatsapp" && shop.online_payment_enabled !== true) {
+    return toast("Online payments are not enabled for this shop.", "error");
+  }
+  if (action === "upi-whatsapp" && !shop.upi_id) {
+    return toast("Online payments are not configured for this shop.", "error");
+  }
   const method = action === "upi-whatsapp" ? "UPI" : "COD";
   const voucherCode = String(form.get("voucher") || "").trim().toUpperCase();
   if (voucherCode && (!appliedVoucher || appliedVoucher.code !== voucherCode)) {
@@ -485,10 +491,10 @@ async function placeOrder(event) {
     closeHandoffWindows(handoffWindows);
     orderButtons.forEach((button) => { button.disabled = orderButtonStates.get(button); });
     if (submitter) submitter.textContent = submitter.dataset.orderAction === "upi-whatsapp"
-      ? "Pay via UPI & Share on WhatsApp"
+      ? "Pay Online (UPI) & Share on WhatsApp"
       : submitter.dataset.orderAction === "save-bill"
         ? "Save / Download Bill"
-        : "Cash on Delivery & Share on WhatsApp";
+        : "Order & Share on WhatsApp (COD)";
     if (appliedVoucher) {
       appliedVoucher = null;
       setVoucherMessage(error.message, "error");
