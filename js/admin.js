@@ -5,12 +5,12 @@ const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#admin-app");
 const nav = document.querySelector("#admin-nav");
 let user, shop, managedShopId, activeTab = "orders";
+let canUseBillScanner = false;
 
 const tabs = [
   ["orders", "Orders", `<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>`],
   ["products", "Products", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 7h16l-1 13H5L4 7zM8 7a4 4 0 018 0"/></svg>`],
-  ["stock", "Quick Stock", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`],
-  ["scanner", "AI Scanner", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M8 12h8"/></svg>`],
+  ["stock", "Stock", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`],
   ["stats", "Stats", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`],
   ["profile", "QR & Profile", `<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><rect x="3" y="15" width="6" height="6"/><path d="M15 15h3v3h-3zM21 21h-3M21 15v3"/></svg>`]
 ];
@@ -29,6 +29,7 @@ async function init() {
     const params = new URLSearchParams(location.search);
     managedShopId = params.get("shop");
     if (!managedShopId) return location.href = "superadmin.html";
+    canUseBillScanner = true;
   }
 
   let shopRow;
@@ -78,24 +79,34 @@ function renderNav() {
 }
 
 function head(title, action = "") {
-  app.innerHTML = `<header class="admin-head"><div><small>${esc(shop.name)}</small><h1>${esc(title)}</h1></div>${action}</header>`;
+  app.innerHTML = `<header class="admin-head"><div class="admin-brand">${shopLogoMarkup("admin-shop-logo")}<div><small>${esc(shop.name)}</small><h1>${esc(title)}</h1></div></div>${action}</header>`;
+  bindLogoFallbacks(app);
 }
 
 async function renderTab() {
   if (activeTab === "orders") await renderOrders();
   if (activeTab === "products") await renderProducts();
   if (activeTab === "stock") await renderStock();
-  if (activeTab === "scanner") renderScanner();
   if (activeTab === "stats") await renderStats();
   if (activeTab === "profile") renderProfile();
 }
 
 async function renderOrders(filter = "pending") {
   head("Orders");
-  app.insertAdjacentHTML("beforeend", `<div class="filter-row">${["pending","confirmed","completed","cancelled"].map((status) => `<button class="chip ${filter === status ? "active" : ""}" data-filter="${status}">${status[0].toUpper + status.slice(1)}</button>`).join("")}</div><div id="order-list"><div class="skeleton"></div></div>`);
+  const statuses = ["pending", "confirmed", "completed", "cancelled"];
+  const labels = { pending: "Pending", confirmed: "Confirmed", completed: "Completed", cancelled: "Cancelled" };
+  app.insertAdjacentHTML("beforeend", `<div class="filter-row">${statuses.map((status) => `<button class="chip order-filter ${filter === status ? "active" : ""}" data-filter="${status}"><span>${labels[status]}</span><span class="filter-count" data-count="${status}">—</span></button>`).join("")}</div><div id="order-list"><div class="skeleton"></div></div>`);
   app.querySelectorAll("[data-filter]").forEach((button) => button.addEventListener("click", () => renderOrders(button.dataset.filter)));
-  const { data: orders, error } = await supabase.from("orders").select("*").eq("shop_id", shop.id).eq("status", filter).order("created_at", { ascending: false });
+  const [orderResult, ...countResults] = await Promise.all([
+    supabase.from("orders").select("*").eq("shop_id", shop.id).eq("status", filter).order("created_at", { ascending: false }),
+    ...statuses.map((status) => supabase.from("orders").select("id", { count: "exact", head: true }).eq("shop_id", shop.id).eq("status", status))
+  ]);
+  const { data: orders, error } = orderResult;
   if (error) return toast(error.message, "error");
+  countResults.forEach((result, index) => {
+    if (result.error) toast(result.error.message, "error");
+    document.querySelector(`[data-count="${statuses[index]}"]`).textContent = result.error ? "!" : String(result.count ?? 0);
+  });
   const list = document.querySelector("#order-list");
   list.innerHTML = (orders || []).length ? orders.map((order) => `
     <article class="order-card" data-order="${esc(order.id)}">
@@ -239,8 +250,11 @@ async function openProductForm(existing = null) {
 }
 
 async function renderStock() {
-  head("Quick Stock & CSV");
-  app.insertAdjacentHTML("beforeend", `<div class="panel-card"><strong>CSV Bulk Import</strong><p><small>Product, Category, Subcategory, Tags, Variant, Price, Stock</small></p><input type="file" id="csv-file" accept=".csv,text/csv"></div><div id="stock-list"><div class="skeleton"></div></div>`);
+  head("Stock");
+  app.insertAdjacentHTML("beforeend", `
+    <div class="panel-card"><strong>CSV Bulk Import</strong><p><small>Product, Category, Subcategory, Tags, Variant, Price, Stock</small></p><input type="file" id="csv-file" accept=".csv,text/csv"></div>
+    ${canUseBillScanner ? `<section class="panel-card scanner-panel"><div class="scanner-panel-head"><div><strong>AI Bill Scanner</strong><small>Scan a stock bill to prepare stock updates.</small></div><button class="btn btn-outline" id="toggle-bill-scanner" type="button" aria-expanded="false">Open Scanner</button></div><div id="bill-scanner" hidden></div></section>` : ""}
+    <div id="stock-list"><div class="skeleton"></div></div>`);
   const { data: products } = await supabase.from("products").select("*, product_variants(*)").eq("shop_id", shop.id);
   const variants = (products || []).flatMap((product) => (product.product_variants || []).map((variant) => ({ ...variant, product })))
     .filter((row) => !row.in_stock || (row.stock_qty != null && row.stock_qty <= 5))
@@ -258,6 +272,15 @@ async function renderStock() {
     toast("Marked in stock"); renderStock();
   }));
   document.querySelector("#csv-file").addEventListener("change", importCsv);
+  if (canUseBillScanner) {
+    document.querySelector("#toggle-bill-scanner").addEventListener("click", (event) => {
+      const section = document.querySelector("#bill-scanner");
+      section.hidden = !section.hidden;
+      event.currentTarget.setAttribute("aria-expanded", String(!section.hidden));
+      event.currentTarget.textContent = section.hidden ? "Open Scanner" : "Close Scanner";
+      if (!section.hidden) renderScanner();
+    });
+  }
 }
 
 async function importCsv(event) {
@@ -281,8 +304,10 @@ async function importCsv(event) {
 }
 
 function renderScanner() {
-  head("AI Bill Scanner");
-  app.insertAdjacentHTML("beforeend", `<div class="scanner-drop"><input type="file" id="bill-photo" accept="image/*" capture="environment"><p>Snap or upload a stock bill / parchi</p></div><div id="scan-result"></div>`);
+  if (!canUseBillScanner) return;
+  const scanner = document.querySelector("#bill-scanner");
+  if (!scanner) return;
+  scanner.innerHTML = `<div class="scanner-drop"><input type="file" id="bill-photo" accept="image/*" capture="environment"><p>Snap or upload a stock bill / parchi</p></div><div id="scan-result"></div>`;
   document.querySelector("#bill-photo").addEventListener("change", async (event) => {
     const file = event.target.files[0];
     if (!file) return;
@@ -333,7 +358,10 @@ async function showScanReview(items) {
         });
       }
     }
-    toast("Stock updated"); renderScanner();
+    toast("Stock updated");
+    await renderStock();
+    const scannerButton = document.querySelector("#toggle-bill-scanner");
+    if (scannerButton) scannerButton.click();
   });
 }
 
@@ -418,7 +446,7 @@ function shopLogoMarkup(className) {
 }
 
 function bindLogoFallbacks(root) {
-  root.querySelectorAll("img.shop-logo,img.poster-shop-logo,img.profile-shop-logo,img.receipt-shop-logo").forEach((image) => {
+  root.querySelectorAll("img.admin-shop-logo,img.shop-logo,img.poster-shop-logo,img.profile-shop-logo,img.receipt-shop-logo").forEach((image) => {
     image.addEventListener("error", () => {
       const fallback = document.createElement("span");
       fallback.className = `${image.className} logo-monogram`;

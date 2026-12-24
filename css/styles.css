@@ -169,6 +169,14 @@ a{color:inherit}
 .admin-head{min-height:48px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .admin-head small{display:block;margin-bottom:3px;color:#94A3B8;font-size:11px;font-weight:700;text-transform:none}
 .admin-head h1{margin:0;color:var(--ink);font-size:22px;letter-spacing:-.5px}
+.admin-brand{min-width:0;display:flex;align-items:center;gap:11px}
+.admin-shop-logo{width:42px;height:42px;flex:0 0 42px;border-radius:50%;object-fit:cover}
+.admin-shop-logo.logo-monogram{font-size:13px}
+.order-filter{display:inline-flex;align-items:center;gap:8px}
+.filter-count{min-width:21px;height:21px;display:inline-grid;place-items:center;border-radius:999px;background:#F1F5F9;color:#475569;padding:0 5px;font-size:10px;font-weight:800}
+.order-filter.active .filter-count{background:rgba(255,255,255,.2);color:#fff}
+.scanner-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.scanner-panel-head small{display:block;margin-top:4px;color:#64748B}
 .bottom-nav{position:fixed;z-index:50;bottom:0;left:0;right:0;height:74px;display:flex;overflow-x:auto;border-top:1px solid #E5E7EB;background:rgba(255,255,255,.96);box-shadow:0 -4px 18px rgba(15,23,42,.04);backdrop-filter:blur(12px);scrollbar-width:none}
 .bottom-nav::-webkit-scrollbar{display:none}
 .nav-item{flex:1;min-width:78px;border:0;background:transparent;color:#94A3B8;font-size:10px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;transition:.16s ease}
