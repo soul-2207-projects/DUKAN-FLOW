@@ -14,7 +14,15 @@
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 </head>
 <body class="admin-body">
-  <main id="admin-app" class="admin-shell" aria-label="Shop administration dashboard"></main>
+  <div class="admin-shell">
+    <header class="dashboard-utility-bar" aria-label="Account controls">
+      <label class="shop-switcher-control" id="shop-switcher-control" hidden>Switch shop
+        <select id="admin-shop-switch" aria-label="Switch shop"></select>
+      </label>
+      <button class="btn btn-outline dashboard-logout" id="admin-logout" type="button"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 012 2v14a2 2 0 01-2 2h-6"/></svg>Logout</button>
+    </header>
+    <main id="admin-app" aria-label="Shop administration dashboard"></main>
+  </div>
   <nav id="admin-nav" class="bottom-nav" aria-label="Partner dashboard navigation"></nav>
   <script type="module" src="js/admin.js"></script>
 </body>

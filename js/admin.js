@@ -5,6 +5,7 @@ const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#admin-app");
 const nav = document.querySelector("#admin-nav");
 let user, shop, managedShopId, activeTab = "orders";
+let ownedShops = [];
 let canUseBillScanner = false;
 
 const tabs = [
@@ -16,6 +17,18 @@ const tabs = [
 ];
 
 async function init() {
+  document.querySelector("#admin-logout").addEventListener("click", logout);
+  document.querySelector("#admin-shop-switch").addEventListener("change", (event) => {
+    const nextShop = ownedShops.find((item) => item.id === event.currentTarget.value);
+    if (!nextShop) {
+      toast("That shop is not available to your account.", "error");
+      event.currentTarget.value = shop?.id || "";
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("shop", nextShop.id);
+    window.location.assign(url.href);
+  });
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) return location.href = "login.html";
   user = sessionData.session.user;
@@ -37,21 +50,14 @@ async function init() {
   if (managedShopId) {
     ({ data: shopRow, error } = await supabase.from("shops").select("*").eq("id", managedShopId).maybeSingle());
   } else {
-    ({ data: shopRow, error } = await supabase.from("shops")
-      .select("*")
-      .eq("owner_id", user.id)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle());
-    if (!error && !shopRow && user.email) {
-      const ownerEmail = escapeLikePattern(user.email);
-      ({ data: shopRow, error } = await supabase.from("shops")
-        .select("*")
-        .ilike("owner_email", ownerEmail)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle());
-    }
+    let ownerQuery = supabase.from("shops").select("*");
+    ownerQuery = user.email
+      ? ownerQuery.or(`owner_id.eq.${user.id},owner_email.ilike.${escapeLikePattern(user.email)}`)
+      : ownerQuery.eq("owner_id", user.id);
+    ({ data: ownedShops, error } = await ownerQuery.order("created_at", { ascending: false }));
+    ownedShops = ownedShops || [];
+    const requestedShopId = new URLSearchParams(location.search).get("shop");
+    shopRow = ownedShops.find((item) => item.id === requestedShopId) || ownedShops[0] || null;
   }
   if (error || !shopRow) {
     if (error) toast(error.message, "error");
@@ -59,8 +65,36 @@ async function init() {
     return;
   }
   shop = shopRow;
+  renderShopSwitcher();
   renderNav();
   renderTab();
+}
+
+async function logout() {
+  const { error } = await supabase.auth.signOut();
+  if (error) return toast(error.message, "error");
+  user = null;
+  shop = null;
+  managedShopId = null;
+  ownedShops = [];
+  activeTab = "orders";
+  app.replaceChildren();
+  nav.replaceChildren();
+  window.location.replace("login.html");
+}
+
+function renderShopSwitcher() {
+  const control = document.querySelector("#shop-switcher-control");
+  const select = document.querySelector("#admin-shop-switch");
+  control.hidden = ownedShops.length < 2;
+  if (control.hidden) return;
+  select.replaceChildren(...ownedShops.map((ownedShop) => {
+    const option = document.createElement("option");
+    option.value = ownedShop.id;
+    option.textContent = ownedShop.name;
+    return option;
+  }));
+  select.value = shop.id;
 }
 
 function escapeLikePattern(value) {
@@ -667,6 +701,7 @@ function renderProfile() {
     </section>
     <button class="btn btn-primary" id="print-qr">Print A5 Counter QR Poster</button>
     <button class="btn btn-outline" id="share-status">Share on WhatsApp Status</button>
+    <button class="btn btn-outline dashboard-logout profile-logout" id="profile-logout" type="button"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 012 2v14a2 2 0 01-2 2h-6"/></svg>Logout</button>
     <form id="shop-profile" class="form-grid" style="margin-top:12px">
       <div class="logo-control"><strong>Shop Logo</strong><div class="logo-control-row">${shopLogoMarkup("profile-shop-logo")}<div><label class="btn btn-outline logo-upload-label" for="shop-logo-file">Upload / Change Logo</label><input id="shop-logo-file" type="file" accept="image/*" hidden><button class="btn btn-outline" type="button" id="remove-shop-logo" ${shop.logo_url ? "" : "disabled"}>Remove Logo</button></div></div><small>Square image recommended; compressed before upload.</small></div>
       <label>Shop Name<input name="name" value="${esc(shop.name)}" required></label>
@@ -682,6 +717,7 @@ function renderProfile() {
   bindLogoFallbacks(app);
   document.querySelector("#print-qr").addEventListener("click", () => window.print());
   document.querySelector("#share-status").addEventListener("click", () => window.open(`https://wa.me/?text=${encodeURIComponent(storeUrl)}`, "_blank"));
+  document.querySelector("#profile-logout").addEventListener("click", logout);
   document.querySelector("#copy-shop-link").addEventListener("click", () => copyShopLink(storeUrl));
   document.querySelector("#open-shop-link").addEventListener("click", () => window.open(storeUrl, "_blank", "noopener,noreferrer"));
   document.querySelector("#share-shop-link").addEventListener("click", () => {

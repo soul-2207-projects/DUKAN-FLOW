@@ -5,11 +5,19 @@ const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#superadmin-app");
 
 async function init() {
+  document.querySelector("#superadmin-logout").addEventListener("click", logout);
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) return location.href = "login.html";
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", sessionData.session.user.id).maybeSingle();
   if (profile?.role !== "super_admin") return location.href = "admin.html";
   render();
+}
+
+async function logout() {
+  const { error } = await supabase.auth.signOut();
+  if (error) return toast(error.message, "error");
+  app.replaceChildren();
+  window.location.replace("login.html");
 }
 
 async function render() {

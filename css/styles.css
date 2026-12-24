@@ -204,6 +204,13 @@ a{color:inherit}
 /* SaaS dashboards */
 .admin-body{background:var(--canvas);color:var(--ink)}
 .admin-shell{max-width:1180px;margin:auto;padding:20px 16px 92px}
+.dashboard-utility-bar{min-height:40px;margin:-6px 0 10px;display:flex;align-items:center;justify-content:flex-end;gap:9px}
+.shop-switcher-control{display:flex;align-items:center;gap:8px;color:#64748B;font-size:11px;font-weight:700}
+.shop-switcher-control select{max-width:220px;height:38px;border:1px solid #DDE2E8;border-radius:10px;background:#fff;padding:0 30px 0 10px;color:#334155;font-size:12px;font-weight:700;outline:none}
+.shop-switcher-control select:focus{border-color:#F1A1A7;box-shadow:0 0 0 3px rgba(226,55,68,.08)}
+.dashboard-logout{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:8px 12px;font-size:12px}
+.dashboard-logout .svg-icon{width:16px;height:16px}
+.profile-logout{margin-top:8px}
 .admin-head{min-height:48px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .admin-head small{display:block;margin-bottom:3px;color:#94A3B8;font-size:11px;font-weight:700;text-transform:none}
 .admin-head h1{margin:0;color:var(--ink);font-size:22px;letter-spacing:-.5px}
