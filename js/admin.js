@@ -19,22 +19,51 @@ async function init() {
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) return location.href = "login.html";
   user = sessionData.session.user;
-  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+  const { data: profile, error: profileError } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+  if (profileError) {
+    toast(profileError.message, "error");
+    app.innerHTML = `<div class="empty-state">Unable to load your partner profile.</div>`;
+    return;
+  }
   if (profile?.role === "super_admin") {
     const params = new URLSearchParams(location.search);
     managedShopId = params.get("shop");
+    if (!managedShopId) return location.href = "superadmin.html";
   }
-  let query = supabase.from("shops").select("*");
-  if (managedShopId) query = query.eq("id", managedShopId);
-  else query = query.eq("owner_id", user.id);
-  const { data: shopRow, error } = await query.maybeSingle();
+
+  let shopRow;
+  let error;
+  if (managedShopId) {
+    ({ data: shopRow, error } = await supabase.from("shops").select("*").eq("id", managedShopId).maybeSingle());
+  } else {
+    ({ data: shopRow, error } = await supabase.from("shops")
+      .select("*")
+      .eq("owner_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle());
+    if (!error && !shopRow && user.email) {
+      const ownerEmail = escapeLikePattern(user.email);
+      ({ data: shopRow, error } = await supabase.from("shops")
+        .select("*")
+        .ilike("owner_email", ownerEmail)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle());
+    }
+  }
   if (error || !shopRow) {
+    if (error) toast(error.message, "error");
     app.innerHTML = `<div class="empty-state"><h2>No shop linked</h2><p>Complete shop activation or contact the DukanFlow administrator.</p></div>`;
     return;
   }
   shop = shopRow;
   renderNav();
   renderTab();
+}
+
+function escapeLikePattern(value) {
+  return value.replace(/[\\%_]/g, "\\$&");
 }
 
 function renderNav() {
@@ -133,7 +162,7 @@ async function changeOrder(id, status) {
   renderOrders(status === "confirmed" ? "confirmed" : status === "completed" ? "completed" : "cancelled");
 }
 
-async blockPhone(orderId) {
+async function blockPhone(orderId) {
   const { data: order } = await supabase.from("orders").select("customer_phone").eq("id", orderId).single();
   if (!order) return;
   const { error } = await supabase.from("blocked_phones").insert({ shop_id: shop.id, phone: order.customer_phone });
