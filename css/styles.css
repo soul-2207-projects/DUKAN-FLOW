@@ -197,9 +197,19 @@ a{color:inherit}
 .tab{height:46px;border:0;border-bottom:2px solid transparent;background:none;color:#94A3B8;font-size:13px;font-weight:700}
 .tab.active{border-bottom-color:var(--primary);color:var(--primary)}
 .auth-card form{display:grid;gap:13px}
+.auth-inline-view{display:grid;gap:15px}
+.auth-inline-view form{display:grid;gap:13px}
+.auth-view-heading{display:flex;align-items:center;gap:12px}
+.auth-view-heading h2{margin:0;color:var(--ink);font-size:18px;letter-spacing:-.3px}
+.auth-view-heading p{margin:5px 0 0;color:#64748B;font-size:12px;line-height:1.5}
+.auth-back{width:36px;height:36px;flex:0 0 36px;border:1px solid #E5E7EB;border-radius:10px;background:#fff;color:#475569;font-size:20px}
+.auth-link-row{display:flex;justify-content:flex-end;margin-top:-6px}
+.auth-text-button{border:0;background:none;padding:0;color:var(--primary);font-size:12px;font-weight:800}
+.auth-text-button:hover{color:var(--primary-dark);text-decoration:underline}
 .auth-card label{color:#475569}
 .auth-card input{height:46px}
 .form-message{min-height:18px;color:#B91C1C;text-align:center;font-size:12px}
+.form-message.success{color:#137957}
 
 /* SaaS dashboards */
 .admin-body{background:var(--canvas);color:var(--ink)}

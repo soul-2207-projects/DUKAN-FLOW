@@ -15,13 +15,14 @@
   <main class="auth-shell">
     <div class="brand-lockup"><span class="brand-mark">D</span><strong>DukanFlow</strong></div>
     <div class="auth-card">
-      <div class="tabs" role="tablist">
+      <div class="tabs" id="auth-tabs" role="tablist">
         <button class="tab active" type="button" role="tab" aria-selected="true" aria-controls="login-form" data-auth-tab="login">Partner Login</button>
         <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="signup-form" data-auth-tab="signup">Shop Activation</button>
       </div>
       <form id="login-form">
         <label>Email<input type="email" name="email" required autocomplete="email"></label>
         <label>Password<input type="password" name="password" required minlength="6" autocomplete="current-password"></label>
+        <div class="auth-link-row"><button class="auth-text-button" id="forgot-password" type="button">Forgot Password?</button></div>
         <button class="btn btn-primary btn-wide" type="submit">Login</button>
       </form>
       <form id="signup-form" hidden>
@@ -30,7 +31,24 @@
         <label>Password<input type="password" name="password" required minlength="6" autocomplete="new-password"></label>
         <button class="btn btn-primary btn-wide" type="submit">Activate Shop</button>
       </form>
-      <p id="auth-message" class="form-message"></p>
+      <section id="reset-view" class="auth-inline-view" hidden aria-labelledby="reset-heading">
+        <div class="auth-view-heading"><button class="auth-back" id="reset-back" type="button" aria-label="Back to login">←</button><div><h2 id="reset-heading">Reset your password</h2><p>We’ll email you a secure link to set a new password.</p></div></div>
+        <form id="reset-form">
+          <label>Email<input type="email" name="email" required autocomplete="email"></label>
+          <button class="btn btn-primary btn-wide" type="submit">Send Reset Link</button>
+          <p id="reset-message" class="form-message" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+      <section id="recovery-view" class="auth-inline-view" hidden aria-labelledby="recovery-heading">
+        <div class="auth-view-heading"><div><h2 id="recovery-heading">Set New Password</h2><p>Choose a new password for your partner account.</p></div></div>
+        <form id="recovery-form">
+          <label>New Password<input type="password" name="password" required minlength="6" autocomplete="new-password"></label>
+          <label>Confirm Password<input type="password" name="confirm_password" required minlength="6" autocomplete="new-password"></label>
+          <button class="btn btn-primary btn-wide" type="submit">Update Password</button>
+          <p id="recovery-message" class="form-message" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+      <p id="auth-message" class="form-message" role="status" aria-live="polite"></p>
     </div>
   </main>
   <script type="module" src="js/login.js"></script>
