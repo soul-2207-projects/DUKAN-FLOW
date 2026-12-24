@@ -601,7 +601,7 @@ document.addEventListener("visibilitychange", () => {
   if (Date.now() - receiptHandoffToastAt >= 3000) {
     toast("Order sent! Thank you for ordering.");
   }
-}
+});
 
 document.addEventListener("click", (event) => {
   const button = event.target.closest("#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump],[data-pick]");
