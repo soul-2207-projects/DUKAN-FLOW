@@ -4,9 +4,8 @@ import { esc, formatINR, compressImage, toast, buildWhatsAppBill, buildUpiLink, 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#admin-app");
 const nav = document.querySelector("#admin-nav");
-let user, shop, managedShopId, activeTab = "orders";
+let user, shop, activeTab = "orders";
 let ownedShops = [];
-let canUseBillScanner = false;
 
 const tabs = [
   ["orders", "Orders", `<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>`],
@@ -47,27 +46,18 @@ async function init() {
     app.innerHTML = `<div class="empty-state">Unable to load your partner profile.</div>`;
     return;
   }
-  if (profile?.role === "super_admin") {
-    const params = new URLSearchParams(location.search);
-    managedShopId = params.get("shop");
-    if (!managedShopId) return location.href = "superadmin.html";
-    canUseBillScanner = true;
-  }
+  if (profile?.role === "super_admin") return location.href = "superadmin.html";
+  if (profile?.role !== "shopkeeper") return location.href = "login.html";
 
-  let shopRow;
+  let ownerQuery = supabase.from("shops").select("*");
+  ownerQuery = user.email
+    ? ownerQuery.or(`owner_id.eq.${user.id},owner_email.ilike.${escapeLikePattern(user.email)}`)
+    : ownerQuery.eq("owner_id", user.id);
   let error;
-  if (managedShopId) {
-    ({ data: shopRow, error } = await supabase.from("shops").select("*").eq("id", managedShopId).maybeSingle());
-  } else {
-    let ownerQuery = supabase.from("shops").select("*");
-    ownerQuery = user.email
-      ? ownerQuery.or(`owner_id.eq.${user.id},owner_email.ilike.${escapeLikePattern(user.email)}`)
-      : ownerQuery.eq("owner_id", user.id);
-    ({ data: ownedShops, error } = await ownerQuery.order("created_at", { ascending: false }));
-    ownedShops = ownedShops || [];
-    const requestedShopId = new URLSearchParams(location.search).get("shop");
-    shopRow = ownedShops.find((item) => item.id === requestedShopId) || ownedShops[0] || null;
-  }
+  ({ data: ownedShops, error } = await ownerQuery.order("created_at", { ascending: false }));
+  ownedShops = ownedShops || [];
+  const requestedShopId = new URLSearchParams(location.search).get("shop");
+  const shopRow = ownedShops.find((item) => item.id === requestedShopId) || ownedShops[0] || null;
   if (error || !shopRow) {
     if (error) toast(error.message, "error");
     app.innerHTML = `<div class="empty-state"><h2>No shop linked</h2><p>Complete shop activation or contact the DukanFlow administrator.</p></div>`;
@@ -84,7 +74,6 @@ async function logout() {
   if (error) return toast(error.message, "error");
   user = null;
   shop = null;
-  managedShopId = null;
   ownedShops = [];
   activeTab = "orders";
   app.replaceChildren();
@@ -122,7 +111,7 @@ function renderNav() {
 }
 
 function head(title, action = "") {
-  app.innerHTML = `<header class="admin-head"><div class="admin-brand">${shopLogoMarkup("admin-shop-logo")}<div><small>${esc(shop.name)}</small><h1>${esc(title)}</h1></div></div>${action}</header>`;
+  app.innerHTML = `<header class="admin-head"><div class="admin-brand">${shopLogoMarkup("admin-shop-logo")}<div><small>${esc(shop.name)}</small><h1>${esc(title)}</h1></div></div>${action}</header>${shop.subscription_status === "paused" ? `<div class="subscription-warning" role="alert"><strong>Your subscription is paused.</strong> Please renew to reactivate your storefront.</div>` : ""}`;
   bindLogoFallbacks(app);
 }
 
@@ -399,9 +388,7 @@ async function renderStock() {
   head("Stock");
   app.insertAdjacentHTML("beforeend", `
     <div id="stock-list"><div class="skeleton"></div></div>
-    <div class="panel-card"><strong>CSV Bulk Import</strong><p><small>Product,Category,Subcategory,Tags,Variant,Price,Stock,ImageURL (ImageURL is optional)</small></p><input type="file" id="csv-file" accept=".csv,text/csv"></div>
-    ${canUseBillScanner ? `<section class="panel-card scanner-panel"><div class="scanner-panel-head"><div><strong>AI Bill Scanner</strong><small>Scan a stock bill to prepare stock updates.</small></div><button class="btn btn-outline" id="toggle-bill-scanner" type="button" aria-expanded="false">Open Scanner</button></div><div id="bill-scanner" hidden></div></section>` : ""}
-    `);
+    <div class="panel-card"><strong>CSV Bulk Import</strong><p><small>Product,Category,Subcategory,Tags,Variant,Price,Stock,ImageURL (ImageURL is optional)</small></p><input type="file" id="csv-file" accept=".csv,text/csv"></div>`);
   const { data: products, error } = await supabase.from("products").select("*, product_variants(*)").eq("shop_id", shop.id);
   if (error) return toast(error.message, "error");
   const variants = (products || []).flatMap((product) => (product.product_variants || []).map((variant) => ({ ...variant, product })));
@@ -474,15 +461,6 @@ async function renderStock() {
     renderStock();
   }));
   document.querySelector("#csv-file").addEventListener("change", importCsv);
-  if (canUseBillScanner) {
-    document.querySelector("#toggle-bill-scanner").addEventListener("click", (event) => {
-      const section = document.querySelector("#bill-scanner");
-      section.hidden = !section.hidden;
-      event.currentTarget.setAttribute("aria-expanded", String(!section.hidden));
-      event.currentTarget.textContent = section.hidden ? "Open Scanner" : "Close Scanner";
-      if (!section.hidden) renderScanner();
-    });
-  }
 }
 
 async function importCsv(event) {
@@ -526,68 +504,6 @@ function parseCsvLine(line) {
   values.push(value);
   return values;
 }
-function renderScanner() {
-  if (!canUseBillScanner) return;
-  const scanner = document.querySelector("#bill-scanner");
-  if (!scanner) return;
-  scanner.innerHTML = `<div class="scanner-drop"><input type="file" id="bill-photo" accept="image/*" capture="environment"><p>Snap or upload a stock bill / parchi</p></div><div id="scan-result"></div>`;
-  document.querySelector("#bill-photo").addEventListener("change", async (event) => {
-    const file = event.target.files[0];
-    if (!file) return;
-    const blob = await compressImage(file);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const response = await fetch(`${SUPABASE_URL}/functions/v1/scan-bill`, {
-        method: "POST",
-        headers: { "Authorization": `Bearer ${sessionData.session.access_token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ image_base64: reader.result, shop_id: shop.id })
-      });
-      const result = await response.json();
-      if (!response.ok) return toast(result.error || "Scan failed", "error");
-      showScanReview(result.items || []);
-    };
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function showScanReview(items) {
-  const { data: products } = await supabase.from("products").select("*, product_variants(*)").eq("shop_id", shop.id);
-  const rows = items.map((item) => {
-    const matched = (products || []).find((product) => product.name.toLowerCase() === item.product_name.toLowerCase());
-    return { ...item, matched, qty_to_add: item.qty_to_add || 0, suggested_price: item.suggested_price || matched?.product_variants?.[0]?.price || 0 };
-  });
-  const target = document.querySelector("#scan-result");
-  target.innerHTML = `<div class="table-wrap"><table class="data-table"><thead><tr><th>Item</th><th>Match / New</th><th>Qty</th><th>Price</th></tr></thead><tbody>${rows.map((row, index) => `
-    <tr><td>${esc(row.product_name)}</td><td>${row.matched ? "Matched" : "New"}</td><td><input type="number" data-scan-qty="${index}" value="${esc(row.qty_to_add)}"></td><td><input type="number" data-scan-price="${index}" value="${esc(row.suggested_price)}"></td></tr>`).join("")}</tbody></table></div><button class="btn btn-primary" id="confirm-stock">Confirm & Update Stock</button>`;
-  document.querySelector("#confirm-stock").addEventListener("click", async () => {
-    for (let index = 0; index < rows.length; index++) {
-      const row = rows[index];
-      row.qty_to_add = Number(document.querySelector(`[data-scan-qty="${index}"]`).value || 0);
-      row.suggested_price = Number(document.querySelector(`[data-scan-price="${index}"]`).value || 0);
-      if (row.matched) {
-        const variant = row.matched.product_variants?.[0];
-        if (variant) await supabase.from("product_variants").update({
-          stock_qty: (variant.stock_qty || 0) + row.qty_to_add, in_stock: true
-        }).eq("id", variant.id);
-      } else {
-        const { data: product } = await supabase.from("products").insert({
-          shop_id: shop.id, name: row.product_name, category: row.category,
-          subcategory: row.subcategory, search_tags: row.search_tags
-        }).select("id").single();
-        if (product) await supabase.from("product_variants").insert({
-          shop_id: shop.id, product_id: product.id, label: row.variant_label || "Standard",
-          price: row.suggested_price, stock_qty: row.qty_to_add, in_stock: true
-        });
-      }
-    }
-    toast("Stock updated");
-    await renderStock();
-    const scannerButton = document.querySelector("#toggle-bill-scanner");
-    if (scannerButton) scannerButton.click();
-  });
-}
-
 async function renderStats() {
   head("Stats & Rewards");
   app.insertAdjacentHTML("beforeend", `<div id="stats-content"><div class="skeleton"></div></div>`);

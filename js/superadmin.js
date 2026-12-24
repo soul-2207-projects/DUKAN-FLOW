@@ -19,7 +19,7 @@ async function init() {
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) return location.href = "login.html";
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", sessionData.session.user.id).maybeSingle();
-  if (profile?.role !== "super_admin") return location.href = "admin.html";
+  if (profile?.role !== "super_admin") return location.href = "login.html";
   render();
 }
 
@@ -56,16 +56,17 @@ async function render() {
       <div class="activation-pin-row"><div><small>SHOP ACTIVATION PIN</small><code>${esc(shop.activation_pin || "Not set")}</code></div><button class="btn btn-outline" type="button" data-copy-activation-pin="${esc(shop.activation_pin || "")}" ${shop.activation_pin ? "" : "disabled"}>Copy PIN</button></div>
       <div class="order-actions">
         <button class="btn btn-outline" data-edit> Edit Shop</button>
-        <button class="btn btn-outline" data-pause>${shop.subscription_status === "paused" ? "Activate" : "Pause"}</button>
+        <button class="btn ${shop.subscription_status === "paused" ? "btn-success-outline" : ["active", "trial"].includes(shop.subscription_status) ? "btn-danger-outline" : "btn-outline"}" data-pause ${["active", "trial", "paused"].includes(shop.subscription_status) ? "" : "disabled"}>${shop.subscription_status === "paused" ? "Activate Shop" : ["active", "trial"].includes(shop.subscription_status) ? "Deactivate Shop" : "Expired"}</button>
         <button class="btn btn-outline" data-extend>Extend +30 Days</button>
         <a class="btn btn-outline" style="text-align:center;text-decoration:none" href="index.html?shop=${encodeURIComponent(shop.slug)}" target="_blank">Open Storefront</a>
-        <a class="btn btn-primary" style="text-align:center;text-decoration:none" href="admin.html?shop=${encodeURIComponent(shop.id)}">Manage Stock / Scan Bill</a>
+        <button class="btn btn-primary" type="button" data-shop-tools>Upload CSV / Scan Bill</button>
       </div>
     </article>`).join("") || `<div class="empty-state">No shops onboarded</div>`;
   document.querySelectorAll("[data-shop]").forEach((card) => {
     card.querySelector("[data-edit]").addEventListener("click", () => openEditShop(rows.find((item) => item.id === card.dataset.shop)));
     card.querySelector("[data-pause]").addEventListener("click", () => togglePause(card.dataset.shop));
     card.querySelector("[data-extend]").addEventListener("click", () => extendShop(card.dataset.shop));
+    card.querySelector("[data-shop-tools]").addEventListener("click", () => openShopTools(rows.find((item) => item.id === card.dataset.shop)));
   });
   document.querySelectorAll("[data-copy-activation-pin]").forEach((button) => button.addEventListener("click", () => {
     copyActivationPin(button.dataset.copyActivationPin);
@@ -74,10 +75,377 @@ async function render() {
 }
 
 async function togglePause(id) {
-  const { data: shop } = await supabase.from("shops").select("subscription_status").eq("id", id).single();
-  const next = shop.subscription_status === "paused" ? "active" : "paused";
+  const { data: shop, error: fetchError } = await supabase.from("shops").select("name,subscription_status").eq("id", id).single();
+  if (fetchError) return toast(fetchError.message, "error");
+  if (!shop) return toast("Shop not found.", "error");
+  const canDeactivate = ["active", "trial"].includes(shop.subscription_status);
+  if (!canDeactivate && shop.subscription_status !== "paused") {
+    return toast("Expired shops must be renewed before activation.", "error");
+  }
+  if (canDeactivate && !confirm(`Deactivate ${shop.name}'s storefront? Customers will no longer be able to order.`)) return;
+  const next = canDeactivate ? "paused" : "active";
   const { error } = await supabase.from("shops").update({ subscription_status: next }).eq("id", id);
-  if (error) toast(error.message, "error"); else { toast(next === "paused" ? "Shop paused" : "Shop activated"); render(); }
+  if (error) toast(error.message, "error"); else { toast(next === "paused" ? "Shop deactivated" : "Shop activated"); await render(); }
+}
+
+function openShopTools(shop) {
+  if (!shop) return;
+  const backdrop = document.createElement("div");
+  backdrop.className = "bottom-sheet-backdrop";
+  backdrop.innerHTML = `<section class="bottom-sheet super-shop-tools" role="dialog" aria-modal="true" aria-labelledby="shop-tools-title">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="shop-tools-title">${esc(shop.name)} · Shop Tools</h3><button class="icon-btn" id="close-shop-tools" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="super-tools-options">
+      <section class="panel-card super-tool-option">
+        <div><strong>Upload CSV File</strong><p>Product, Category, Subcategory, Tags, Variant, Price, Stock, ImageURL</p></div>
+        <label class="btn btn-outline super-tool-upload">Choose CSV File<input id="shop-tools-csv" type="file" accept=".csv,text/csv"></label>
+        <p id="shop-tools-csv-status" class="super-tool-status" role="status" aria-live="polite"></p>
+      </section>
+      <section class="panel-card super-tool-option">
+        <div><strong>AI Bill Scanner</strong><p>Capture or upload a stock bill, review the extracted items, then confirm.</p></div>
+        <label class="btn btn-outline super-tool-upload">Capture / Upload Bill<input id="shop-tools-bill" type="file" accept="image/*" capture="environment"></label>
+        <p id="shop-tools-ai-status" class="super-tool-status" role="status" aria-live="polite"></p>
+        <div id="shop-tools-ai-review"></div>
+      </section>
+    </div>
+  </section>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelector("#close-shop-tools").addEventListener("click", () => backdrop.remove());
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) backdrop.remove();
+  });
+  backdrop.querySelector("#shop-tools-csv").addEventListener("change", async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (file) await importShopCsv(file, shop, backdrop);
+    input.value = "";
+  });
+  backdrop.querySelector("#shop-tools-bill").addEventListener("change", async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (file) await scanShopBill(file, shop, backdrop);
+    input.value = "";
+  });
+}
+
+async function importShopCsv(file, shop, modal) {
+  const status = modal.querySelector("#shop-tools-csv-status");
+  status.classList.remove("error");
+  status.textContent = "Reading CSV…";
+  let records;
+  try {
+    records = parseCsvRecords(await file.text());
+  } catch (error) {
+    status.classList.add("error");
+    status.textContent = error instanceof Error ? error.message : "Unable to read this CSV file.";
+    return;
+  }
+  if (records.length < 2) {
+    status.classList.add("error");
+    status.textContent = "CSV must include a header row and at least one product row.";
+    return;
+  }
+
+  const headers = records.shift().map((value) => value.replace(/^\uFEFF/, "").trim().toLowerCase());
+  const column = (...names) => headers.findIndex((header) => names.includes(header));
+  const columns = {
+    product: column("product", "product name"),
+    category: column("category"),
+    subcategory: column("subcategory"),
+    tags: column("tags", "search tags"),
+    variant: column("variant", "variant label"),
+    price: column("price"),
+    stock: column("stock"),
+    image: column("imageurl", "image url")
+  };
+  if (columns.product < 0 || columns.variant < 0 || columns.price < 0) {
+    status.classList.add("error");
+    status.textContent = "CSV headers must include Product, Variant, and Price.";
+    return;
+  }
+
+  status.textContent = "Loading this shop’s products…";
+  const { data: products, error: productsError } = await supabase.from("products")
+    .select("*, product_variants(*)")
+    .eq("shop_id", shop.id);
+  if (productsError) {
+    status.classList.add("error");
+    status.textContent = productsError.message;
+    return;
+  }
+  const knownProducts = products || [];
+  let added = 0;
+  let updated = 0;
+  const errors = [];
+
+  for (let index = 0; index < records.length; index++) {
+    const record = records[index];
+    const value = (key) => columns[key] < 0 ? "" : String(record[columns[key]] || "").trim();
+    const rowNumber = index + 2;
+    const name = value("product");
+    const label = value("variant") || "Standard";
+    const priceText = value("price");
+    const price = Number(priceText);
+    const stockText = value("stock");
+    const stockQty = stockText === "" ? null : Number(stockText);
+    if (!name) {
+      errors.push(`Row ${rowNumber}: Product is required.`);
+      continue;
+    }
+    if (!priceText || !Number.isFinite(price) || price < 0) {
+      errors.push(`Row ${rowNumber}: Price must be a valid amount of 0 or more.`);
+      continue;
+    }
+    if (stockQty !== null && (!Number.isInteger(stockQty) || stockQty < 0)) {
+      errors.push(`Row ${rowNumber}: Stock must be a whole number of 0 or more, or blank for unlimited.`);
+      continue;
+    }
+
+    try {
+      let product = knownProducts.find((item) => item.name.trim().toLowerCase() === name.toLowerCase());
+      const productFields = {
+        name,
+        category: value("category") || null,
+        subcategory: value("subcategory") || null,
+        search_tags: value("tags") || null
+      };
+      const imageUrl = value("image");
+      if (imageUrl) productFields.image_url = imageUrl;
+      if (product) {
+        const updateFields = { name };
+        for (const key of ["category", "subcategory", "search_tags", "image_url"]) {
+          if (productFields[key] !== null && productFields[key] !== undefined) updateFields[key] = productFields[key];
+        }
+        const { error } = await supabase.from("products").update(updateFields)
+          .eq("id", product.id).eq("shop_id", shop.id);
+        if (error) throw new Error(error.message);
+        Object.assign(product, updateFields);
+      } else {
+        const { data, error } = await supabase.from("products").insert({
+          shop_id: shop.id,
+          ...productFields
+        }).select("*, product_variants(*)").single();
+        if (error) throw new Error(error.message);
+        product = { ...data, product_variants: data.product_variants || [] };
+        knownProducts.push(product);
+      }
+
+      const productVariants = product.product_variants || (product.product_variants = []);
+      const variant = productVariants.find((item) => item.label.trim().toLowerCase() === label.toLowerCase());
+      const variantFields = {
+        label,
+        price,
+        stock_qty: stockQty,
+        in_stock: stockQty === null || stockQty > 0
+      };
+      if (variant) {
+        const { error } = await supabase.from("product_variants").update(variantFields)
+          .eq("id", variant.id).eq("shop_id", shop.id).eq("product_id", product.id);
+        if (error) throw new Error(error.message);
+        Object.assign(variant, variantFields);
+        updated++;
+      } else {
+        const { data, error } = await supabase.from("product_variants").insert({
+          shop_id: shop.id,
+          product_id: product.id,
+          ...variantFields
+        }).select("*").single();
+        if (error) throw new Error(error.message);
+        productVariants.push(data);
+        added++;
+      }
+    } catch (error) {
+      errors.push(`Row ${rowNumber}: ${error instanceof Error ? error.message : "Unable to save this row."}`);
+    }
+  }
+
+  const processed = added + updated;
+  status.classList.toggle("error", errors.length > 0);
+  status.textContent = `Processed ${processed} variants: ${added} added, ${updated} updated.${errors.length ? ` ${errors.length} row(s) need attention: ${errors.slice(0, 4).join(" ")}` : ""}`;
+}
+
+function parseCsvRecords(text) {
+  const source = text.replace(/\r\n?/g, "\n");
+  const records = [];
+  let record = [];
+  let value = "";
+  let quoted = false;
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    if (character === '"') {
+      if (quoted && source[index + 1] === '"') {
+        value += '"';
+        index++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (character === "," && !quoted) {
+      record.push(value);
+      value = "";
+    } else if (character === "\n" && !quoted) {
+      record.push(value);
+      if (record.some((field) => field.trim())) records.push(record);
+      record = [];
+      value = "";
+    } else {
+      value += character;
+    }
+  }
+  if (quoted) throw new Error("CSV contains an unclosed quoted field.");
+  record.push(value);
+  if (record.some((field) => field.trim())) records.push(record);
+  return records;
+}
+
+async function scanShopBill(file, shop, modal) {
+  const status = modal.querySelector("#shop-tools-ai-status");
+  status.classList.remove("error");
+  status.textContent = "Compressing bill image…";
+  modal.querySelector("#shop-tools-ai-review").replaceChildren();
+  try {
+    const image = await compressImage(file);
+    const imageBase64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Unable to read the compressed bill image."));
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(image);
+    });
+    if (typeof imageBase64 !== "string" || !imageBase64.startsWith("data:image/")) {
+      throw new Error("The uploaded file is not a readable image.");
+    }
+    status.textContent = "Scanning bill…";
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) throw new Error(sessionError.message);
+    if (!sessionData.session) throw new Error("Your session expired. Sign in again to scan a bill.");
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/scan-bill`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${sessionData.session.access_token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ image_base64: imageBase64, shop_id: shop.id })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Bill scan failed.");
+    if (!Array.isArray(result.items)) throw new Error("Bill scanner returned an invalid item list.");
+    if (!result.items.length) {
+      status.textContent = "No items were detected. Try a clearer bill photo.";
+      return;
+    }
+    await renderShopScanReview(result.items, shop, modal);
+  } catch (error) {
+    status.classList.add("error");
+    status.textContent = error instanceof Error ? error.message : "Unable to scan this bill.";
+  }
+}
+
+async function renderShopScanReview(items, shop, modal) {
+  const status = modal.querySelector("#shop-tools-ai-status");
+  const target = modal.querySelector("#shop-tools-ai-review");
+  status.textContent = "Review the extracted items before updating stock.";
+  const { data: products, error } = await supabase.from("products")
+    .select("*, product_variants(*)")
+    .eq("shop_id", shop.id);
+  if (error) {
+    status.classList.add("error");
+    status.textContent = error.message;
+    return;
+  }
+  const validItems = items.filter((item) => item && typeof item.product_name === "string" && item.product_name.trim());
+  if (!validItems.length) {
+    status.textContent = "No readable product names were detected. Try a clearer bill photo.";
+    return;
+  }
+  const knownProducts = products || [];
+  const rows = validItems.map((item) => {
+    const matched = knownProducts.find((product) => product.name.trim().toLowerCase() === item.product_name.trim().toLowerCase());
+    const variantLabel = String(item.variant_label || "Standard").trim();
+    const matchedVariant = matched?.product_variants?.find((variant) => variant.label.trim().toLowerCase() === variantLabel.toLowerCase());
+    return {
+      productName: item.product_name.trim(),
+      category: String(item.category || "").trim(),
+      subcategory: String(item.subcategory || "").trim(),
+      tags: String(item.search_tags || "").trim(),
+      variantLabel,
+      matched,
+      matchedVariant,
+      quantity: Number.isInteger(Number(item.qty_to_add)) && Number(item.qty_to_add) >= 0 ? Number(item.qty_to_add) : 0,
+      suggestedPrice: Number.isFinite(Number(item.suggested_price)) && Number(item.suggested_price) >= 0
+        ? Number(item.suggested_price)
+        : Number(matchedVariant?.price ?? matched?.product_variants?.[0]?.price ?? 0)
+    };
+  });
+  target.innerHTML = `<div class="table-wrap"><table class="data-table"><thead><tr><th>Item</th><th>Match</th><th>Qty</th><th>Price</th></tr></thead><tbody>${rows.map((row, index) => `
+    <tr><td>${esc(row.productName)}<small class="super-scan-variant">${esc(row.variantLabel)}</small></td><td>${row.matched ? "Matched" : "New"}</td><td><input type="number" min="1" step="1" data-ai-qty="${index}" value="${esc(row.quantity)}" aria-label="Quantity for ${esc(row.productName)}"></td><td><input type="number" min="0" step=".01" data-ai-price="${index}" value="${esc(row.suggestedPrice)}" aria-label="Price for ${esc(row.productName)}"></td></tr>`).join("")}</tbody></table></div><button class="btn btn-primary btn-wide" id="shop-tools-confirm-stock" type="button">Confirm &amp; Update Stock</button>`;
+  target.querySelector("#shop-tools-confirm-stock").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    status.classList.remove("error");
+    status.textContent = "Updating this shop’s stock…";
+    let updatedCount = 0;
+    try {
+      for (let index = 0; index < rows.length; index++) {
+        const row = rows[index];
+        const quantityInput = target.querySelector(`[data-ai-qty="${index}"]`);
+        const priceInput = target.querySelector(`[data-ai-price="${index}"]`);
+        const quantity = Number(quantityInput.value);
+        const price = Number(priceInput.value);
+        if (!Number.isInteger(quantity) || quantity < 1 || !Number.isFinite(price) || price < 0) {
+          throw new Error(`Enter a valid quantity and price for ${row.productName}.`);
+        }
+        let product = row.matched || knownProducts.find((item) => item.name.trim().toLowerCase() === row.productName.toLowerCase());
+        if (!product) {
+          const { data, error: insertProductError } = await supabase.from("products").insert({
+            shop_id: shop.id,
+            name: row.productName,
+            category: row.category || null,
+            subcategory: row.subcategory || null,
+            search_tags: row.tags || null
+          }).select("*, product_variants(*)").single();
+          if (insertProductError) throw new Error(insertProductError.message);
+          product = { ...data, product_variants: data.product_variants || [] };
+          knownProducts.push(product);
+        }
+
+        const productVariants = product.product_variants || (product.product_variants = []);
+        const variant = row.matchedVariant || productVariants.find((item) => item.label.trim().toLowerCase() === row.variantLabel.toLowerCase());
+        if (variant) {
+          const stockQty = (Number(variant.stock_qty) || 0) + quantity;
+          const { error: updateError } = await supabase.from("product_variants").update({
+            stock_qty: stockQty,
+            in_stock: stockQty > 0
+          }).eq("id", variant.id).eq("shop_id", shop.id).eq("product_id", product.id);
+          if (updateError) throw new Error(updateError.message);
+          variant.stock_qty = stockQty;
+          variant.in_stock = stockQty > 0;
+        } else {
+          const { data: newVariant, error: insertVariantError } = await supabase.from("product_variants").insert({
+            shop_id: shop.id,
+            product_id: product.id,
+            label: row.variantLabel,
+            price,
+            stock_qty: quantity,
+            in_stock: quantity > 0
+          }).select("*").single();
+          if (insertVariantError) throw new Error(insertVariantError.message);
+          productVariants.push(newVariant);
+        }
+        updatedCount++;
+      }
+      status.textContent = `Stock updated for ${updatedCount} item(s) in ${shop.name}.`;
+      button.textContent = "Stock Updated";
+    } catch (error) {
+      status.classList.add("error");
+      status.textContent = updatedCount
+        ? `Updated ${updatedCount} item(s) before stopping: ${error instanceof Error ? error.message : "Stock update failed."}`
+        : error instanceof Error ? error.message : "Stock update failed.";
+      if (updatedCount) {
+        button.textContent = "Partial Update — Scan Again";
+      } else {
+        button.disabled = false;
+      }
+    }
+  });
 }
 
 async function extendShop(id) {

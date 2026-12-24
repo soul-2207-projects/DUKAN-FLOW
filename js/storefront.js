@@ -39,6 +39,17 @@ function renderLanding() {
     </section></main>`;
 }
 
+function renderShopUnavailable() {
+    app.innerHTML = `
+      <main class="landing">
+        <section class="landing-card shop-unavailable" role="status">
+          <svg class="shop-unavailable-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3l9-16z"/><path d="M12 9v4m0 3h.01"/></svg>
+          <h1>Store Temporarily Unavailable</h1>
+          <p>This shop is currently paused. Please check back later or contact the shop directly.</p>
+        </section>
+      </main>`;
+}
+
 async function loadShop() {
   const slug = getShopSlug();
   if (!slug) return renderLanding();
@@ -48,14 +59,8 @@ async function loadShop() {
     .select("id,name,slug,shop_type,whatsapp_number,upi_id,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner")
     .eq("slug", slug)
     .maybeSingle();
-  if (error || !data) {
-    app.innerHTML = `<main class="landing"><section class="landing-card"><h1>Shop unavailable</h1><p>This store could not be found.</p></section></main>`;
-    return;
-  }
-  if (!["trial", "active"].includes(data.subscription_status) || data.subscription_status === "paused") {
-    app.innerHTML = `<main class="landing"><section class="landing-card"><h1>Store Temporarily Unavailable</h1><p>Please check back shortly.</p></section></main>`;
-    return;
-  }
+  if (error || !data) return renderShopUnavailable();
+  if (!["trial", "active"].includes(data.subscription_status)) return renderShopUnavailable();
   shop = data;
   document.body.dataset.theme = shopThemeKeys.includes(shop.theme_key) ? shop.theme_key : "zomato-coral";
   document.title = shop.name;
