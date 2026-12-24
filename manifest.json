@@ -1,0 +1,9 @@
+{
+  "name": "DukanFlow",
+  "short_name": "DukanFlow",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8F9FA",
+  "theme_color": "#E23744",
+  "icons": []
+}

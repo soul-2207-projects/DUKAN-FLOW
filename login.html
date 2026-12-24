@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#E23744">
+  <title>Partner Portal | DukanFlow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="auth-page">
+  <main class="auth-shell">
+    <div class="brand-lockup"><span class="brand-mark">D</span><strong>DukanFlow</strong></div>
+    <div class="auth-card">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-auth-tab="login">Partner Login</button>
+        <button class="tab" data-auth-tab="signup">Shop Activation</button>
+      </div>
+      <form id="login-form">
+        <label>Email<input type="email" name="email" required autocomplete="email"></label>
+        <label>Password<input type="password" name="password" required minlength="6" autocomplete="current-password"></label>
+        <button class="btn btn-primary btn-wide" type="submit">Login</button>
+      </form>
+      <form id="signup-form" hidden>
+        <label>Shop Email<input type="email" name="email" required autocomplete="email"></label>
+        <label>Shop Name<input name="shop_name" required></label>
+        <label>Password<input type="password" name="password" required minlength="6" autocomplete="new-password"></label>
+        <button class="btn btn-primary btn-wide" type="submit">Activate Shop</button>
+      </form>
+      <p id="auth-message" class="form-message"></p>
+    </div>
+  </main>
+  <script type="module" src="js/login.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#E23744">
+  <meta name="description" content="DukanFlow neighborhood commerce">
+  <title>DukanFlow</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="install-banner" class="install-banner" hidden>
+    <button id="install-close" class="icon-btn" aria-label="Dismiss">
+      <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div><strong>Save Shop to Home Screen</strong><small>Quick access from your phone</small></div>
+    <button id="install-app" class="btn btn-primary">Install</button>
+  </div>
+  <script type="module" src="js/storefront.js"></script>
+</body>
+</html>

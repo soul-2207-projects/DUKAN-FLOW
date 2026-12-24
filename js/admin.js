@@ -1,0 +1,444 @@
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { esc, formatINR, compressImage, toast, buildWhatsAppBill, buildUpiLink, shopMonogram } from "./utils.js";
+
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const app = document.querySelector("#admin-app");
+const nav = document.querySelector("#admin-nav");
+let user, shop, managedShopId, activeTab = "orders";
+
+const tabs = [
+  ["orders", "Orders", `<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>`],
+  ["products", "Products", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 7h16l-1 13H5L4 7zM8 7a4 4 0 018 0"/></svg>`],
+  ["stock", "Quick Stock", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`],
+  ["scanner", "AI Scanner", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M8 12h8"/></svg>`],
+  ["stats", "Stats", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`],
+  ["profile", "QR & Profile", `<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><rect x="3" y="15" width="6" height="6"/><path d="M15 15h3v3h-3zM21 21h-3M21 15v3"/></svg>`]
+];
+
+async function init() {
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData.session) return location.href = "login.html";
+  user = sessionData.session.user;
+  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+  if (profile?.role === "super_admin") {
+    const params = new URLSearchParams(location.search);
+    managedShopId = params.get("shop");
+  }
+  let query = supabase.from("shops").select("*");
+  if (managedShopId) query = query.eq("id", managedShopId);
+  else query = query.eq("owner_id", user.id);
+  const { data: shopRow, error } = await query.maybeSingle();
+  if (error || !shopRow) {
+    app.innerHTML = `<div class="empty-state"><h2>No shop linked</h2><p>Complete shop activation or contact the DukanFlow administrator.</p></div>`;
+    return;
+  }
+  shop = shopRow;
+  renderNav();
+  renderTab();
+}
+
+function renderNav() {
+  nav.innerHTML = tabs.map(([id, label, icon]) =>
+    `<button class="nav-item ${id === activeTab ? "active" : ""}" data-tab="${id}"><span>${icon}</span>${esc(label)}</button>`
+  ).join("");
+  nav.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", () => {
+    activeTab = button.dataset.tab;
+    renderNav();
+    renderTab();
+  }));
+}
+
+function head(title, action = "") {
+  app.innerHTML = `<header class="admin-head"><div><small>${esc(shop.name)}</small><h1>${esc(title)}</h1></div>${action}</header>`;
+}
+
+async function renderTab() {
+  if (activeTab === "orders") await renderOrders();
+  if (activeTab === "products") await renderProducts();
+  if (activeTab === "stock") await renderStock();
+  if (activeTab === "scanner") renderScanner();
+  if (activeTab === "stats") await renderStats();
+  if (activeTab === "profile") renderProfile();
+}
+
+async function renderOrders(filter = "pending") {
+  head("Orders");
+  app.insertAdjacentHTML("beforeend", `<div class="filter-row">${["pending","confirmed","completed","cancelled"].map((status) => `<button class="chip ${filter === status ? "active" : ""}" data-filter="${status}">${status[0].toUpper + status.slice(1)}</button>`).join("")}</div><div id="order-list"><div class="skeleton"></div></div>`);
+  app.querySelectorAll("[data-filter]").forEach((button) => button.addEventListener("click", () => renderOrders(button.dataset.filter)));
+  const { data: orders, error } = await supabase.from("orders").select("*").eq("shop_id", shop.id).eq("status", filter).order("created_at", { ascending: false });
+  if (error) return toast(error.message, "error");
+  const list = document.querySelector("#order-list");
+  list.innerHTML = (orders || []).length ? orders.map((order) => `
+    <article class="order-card" data-order="${esc(order.id)}">
+      <header><strong>${esc(order.customer_name)}</strong><small>${esc(order.status)}</small></header>
+      <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${esc(order.delivery_note)}</small></p>
+      <p><strong>${formatINR(order.total_amount)}</strong> · ${esc(order.payment_method)}</p>
+      <div class="order-actions">
+        ${filter === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
+        ${filter === "confirmed" ? `<button class="btn btn-primary" data-deliver>Mark Delivered & Paid</button>` : ""}
+        ${filter !== "completed" && filter !== "cancelled" ? `<button class="btn btn-danger" data-cancel>Cancel</button>` : ""}
+        <button class="btn btn-outline" data-print>Print / Share</button>
+        <button class="btn btn-outline" data-block>Block Phone</button>
+      </div>
+    </article>`).join("") : `<div class="empty-state">No ${esc(filter)} orders</div>`;
+  list.querySelectorAll("[data-order]").forEach((card) => {
+    card.querySelector("[data-confirm]")?.addEventListener("click", () => changeOrder(card.dataset.order, "confirmed"));
+    card.querySelector("[data-deliver]")?.addEventListener("click", () => changeOrder(card.dataset.order, "completed"));
+    card.querySelector("[data-cancel]")?.addEventListener("click", () => changeOrder(card.dataset.order, "cancelled"));
+    card.querySelector("[data-print]")?.addEventListener("click", () => {
+      const order = (orders || []).find((item) => item.id === card.dataset.order);
+      if (order) printDeliverySlip(order);
+    });
+    card.querySelector("[data-block]")?.addEventListener("click", () => blockPhone(card.dataset.order));
+  });
+}
+
+function printDeliverySlip(order) {
+  const items = Array.isArray(order.items) ? order.items : [];
+  const storeUrl = `${location.origin}${location.pathname.replace("admin.html","")}index.html?shop=${encodeURIComponent(shop.slug)}`;
+  const slip = document.createElement("div");
+  slip.className = "print-slip";
+  slip.innerHTML = `
+    <div class="receipt-branding">${shopLogoMarkup("receipt-shop-logo")}<h2>${esc(shop.name)}</h2></div>
+    <strong>Delivery Slip · ${esc(order.order_code)}</strong>
+    <p><strong>Customer:</strong> ${esc(order.customer_name)}<br><strong>Phone:</strong> ${esc(order.customer_phone)}<br><strong>Address:</strong> ${esc(order.delivery_note)}</p>
+    ${items.map((item) => `<div class="receipt-line"><span style="display:inline-flex;align-items:center;gap:7px"><svg class="svg-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>${esc(item.name)} · ${esc(item.variant_label)} × ${esc(item.quantity)}</span><strong>${formatINR(item.price * item.quantity)}</strong></div>`).join("")}
+    <div class="receipt-line"><strong>Total</strong><strong>${formatINR(order.total_amount)}</strong></div>
+    ${order.payment_method === "COD" ? `<h3>COD Amount Due: ${formatINR(order.total_amount)}</h3>` : "<p>Paid via UPI</p>"}
+    ${shop.upi_id ? `<div id="delivery-upi-qr" style="display:grid;place-items:center"></div>` : ""}
+    <div id="delivery-order-qr" style="display:grid;place-items:center;margin-top:12px"></div>
+    <button class="btn btn-primary" id="delivery-whatsapp">Forward to Delivery Boy on WhatsApp</button>
+  `;
+  document.body.appendChild(slip);
+  if (window.QRCode) {
+    new QRCode(slip.querySelector("#delivery-order-qr"), { text: storeUrl, width: 120, height: 120 });
+    if (shop.upi_id) {
+      const upi = `upi://pay?pa=${encodeURIComponent(shop.upi_id)}&pn=${encodeURIComponent(shop.name)}&am=${Number(order.total_amount).toFixed(2)}&tr=${encodeURIComponent(order.order_code)}&cu=INR`;
+      new QRCode(slip.querySelector("#delivery-upi-qr"), { text: upi, width: 120, height: 120 });
+    }
+    bindLogoFallbacks(slip);
+  }
+  slip.querySelector("#delivery-whatsapp").addEventListener("click", () => {
+    const details = `${shop.name} Delivery\nOrder ${order.order_code}\n${order.customer_name}\n${order.customer_phone}\n${order.delivery_note}\nCOD: ${formatINR(order.total_amount)}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(details)}`, "_blank");
+  });
+  window.print();
+  setTimeout(() => slip.remove(), 500);
+}
+
+async function changeOrder(id, status) {
+  const { error } = await supabase.rpc("update_order_status", { p_order_id: id, p_new_status: status });
+  if (error) return toast(error.message, "error");
+  toast(status === "completed" ? "Order delivered" : "Order updated");
+  renderOrders(status === "confirmed" ? "confirmed" : status === "completed" ? "completed" : "cancelled");
+}
+
+async blockPhone(orderId) {
+  const { data: order } = await supabase.from("orders").select("customer_phone").eq("id", orderId).single();
+  if (!order) return;
+  const { error } = await supabase.from("blocked_phones").insert({ shop_id: shop.id, phone: order.customer_phone });
+  if (error) toast(error.message, "error"); else toast("Phone blocked");
+}
+
+async function renderProducts() {
+  head("Products", `<button class="btn btn-primary" id="add-product">Add Product</button>`);
+  app.insertAdjacentHTML("beforeend", `<div id="product-list"><div class="skeleton"></div></div>`);
+  document.querySelector("#add-product").addEventListener("click", () => openProductForm());
+  const { data: products } = await supabase.from("products").select("*, product_variants(*)").eq("shop_id", shop.id).order("created_at", { ascending: false });
+  document.querySelector("#product-list").innerHTML = `<div class="table-wrap"><table class="data-table"><thead><tr><th>Product</th><th>Category</th><th>Variants</th><th></th></tr></thead><tbody>${(products || []).map((product) =>
+    `<tr><td>${esc(product.name)}</td><td>${esc(product.category)}</td><td>${(product.product_variants || []).map((v) => `${esc(v.label)} · ${formatINR(v.price)}`).join("<br>")}</td><td><button class="icon-btn" data-edit="${esc(product.id)}" aria-label="Edit"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5 4 20zM13.5 7l3.5 3.5"/></svg></button> <button class="icon-btn" data-delete="${esc(product.id)}" aria-label="Delete"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M8 7l1 13h6l1-13"/></svg></button></td></tr>`
+  ).join("")}</tbody></table></div>`;
+  document.querySelectorAll("[data-edit]").forEach((button) => button.addEventListener("click", () => openProductForm((products || []).find((p) => p.id === button.dataset.edit))));
+  document.querySelectorAll("[data-delete]").forEach((button) => button.addEventListener("click", async () => {
+    if (!confirm("Delete this product?")) return;
+    await supabase.from("products").delete().eq("id", button.dataset.delete);
+    toast("Product deleted"); renderProducts();
+  }));
+}
+
+async function openProductForm(existing = null) {
+  const { data: allProducts } = await supabase.from("products").select("id,name").eq("shop_id", shop.id);
+  openSheet(`
+    <div class="sheet-head"><h3>${existing ? "Edit Product" : "Add Product"}</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <form id="product-form" class="form-grid">
+      <label>Product Name<input name="name" value="${esc(existing?.name || "")}" required></label>
+      <label>Category<input name="category" value="${esc(existing?.category || "")}" required></label>
+      <label>Subcategory<input name="subcategory" value="${esc(existing?.subcategory || "")}"></label>
+      <label>Search Tags<input name="tags" value="${esc(existing?.search_tags || "")}"></label>
+      <label>Replacement Product<select name="replacement"><option value="">None</option>${(allProducts || []).filter((p) => p.id !== existing?.id).map((p) => `<option value="${esc(p.id)}" ${existing?.replacement_product_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      <label>Photo<input type="file" name="photo" accept="image/*"></label>
+      <label>Variant Label<input name="variant_label" value="${esc(existing?.product_variants?.[0]?.label || "Standard")}" required></label>
+      <label>Selling Price<input name="price" type="number" min="0" step=".01" value="${esc(existing?.product_variants?.[0]?.price || "")}" required></label>
+      <label>Stock Quantity (blank = unlimited)<input name="stock" type="number" min="0" value="${esc(existing?.product_variants?.[0]?.stock_qty ?? "")}"></label>
+      <label>In Stock<select name="in_stock"><option value="true" ${existing?.product_variants?.[0]?.in_stock !== false ? "selected" : ""}>Yes</option><option value="false" ${existing?.product_variants?.[0]?.in_stock === false ? "selected" : ""}>No</option></select></label>
+      <button class="btn btn-primary" type="submit">${existing ? "Save Changes" : "Add Product"}</button>
+    </form>`);
+  document.querySelector("#product-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    let imageUrl = existing?.image_url || null;
+    const photo = form.get("photo");
+    if (photo && photo.size) {
+      const blob = await compressImage(photo);
+      const path = `${shop.id}/${crypto.randomUUID()}.jpg`;
+      const { error: uploadError } = await supabase.storage.from("product-images").upload(path, blob, { contentType: "image/jpeg", upsert: false });
+      if (uploadError) return toast(uploadError.message, "error");
+      imageUrl = supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl;
+    }
+    const payload = {
+      shop_id: shop.id, name: form.get("name"), category: form.get("category"),
+      subcategory: form.get("subcategory"), search_tags: form.get("tags"),
+      replacement_product_id: form.get("replacement") || null, image_url: imageUrl
+    };
+    let productId = existing?.id;
+    if (existing) await supabase.from("products").update(payload).eq("id", existing.id);
+    else {
+      const { data, error } = await supabase.from("products").insert(payload).select("id").single();
+      if (error) return toast(error.message, "error");
+      productId = data.id;
+    }
+    const stock = form.get("stock") === "" ? null : Number(form.get("stock"));
+    const variantPayload = {
+      shop_id: shop.id, product_id: productId, label: form.get("variant_label"),
+      price: Number(form.get("price")), stock_qty: stock,
+      in_stock: form.get("in_stock") === "true"
+    };
+    if (existing?.product_variants?.[0]) await supabase.from("product_variants").update(variantPayload).eq("id", existing.product_variants[0].id);
+    else await supabase.from("product_variants").insert(variantPayload);
+    closeSheet(); toast("Product saved"); renderProducts();
+  });
+}
+
+async function renderStock() {
+  head("Quick Stock & CSV");
+  app.insertAdjacentHTML("beforeend", `<div class="panel-card"><strong>CSV Bulk Import</strong><p><small>Product, Category, Subcategory, Tags, Variant, Price, Stock</small></p><input type="file" id="csv-file" accept=".csv,text/csv"></div><div id="stock-list"><div class="skeleton"></div></div>`);
+  const { data: products } = await supabase.from("products").select("*, product_variants(*)").eq("shop_id", shop.id);
+  const variants = (products || []).flatMap((product) => (product.product_variants || []).map((variant) => ({ ...variant, product })))
+    .filter((row) => !row.in_stock || (row.stock_qty != null && row.stock_qty <= 5))
+    .sort((a, b) => (a.stock_qty ?? 999999) - (b.stock_qty ?? 999999));
+  document.querySelector("#stock-list").innerHTML = variants.length ? variants.map((row) => `
+    <div class="stock-row"><div><strong>${esc(row.product.name)}</strong><small>${esc(row.label)} · ${row.stock_qty == null ? "Unlimited" : `${row.stock_qty} left`}</small></div>
+    <div class="stock-actions"><button data-add-stock="${esc(row.id)}" data-amount="5">+5</button><button data-add-stock="${esc(row.id)}" data-amount="10">+10</button><button data-in-stock="${esc(row.id)}">In Stock</button></div></div>`).join("") : `<div class="empty-state">All stock levels are healthy</div>`;
+  document.querySelectorAll("[data-add-stock]").forEach((button) => button.addEventListener("click", async () => {
+    const row = variants.find((item) => item.id === button.dataset.addStock);
+    await supabase.from("product_variants").update({ stock_qty: (row.stock_qty || 0) + Number(button.dataset.amount), in_stock: true }).eq("id", row.id);
+    toast("Stock updated"); renderStock();
+  }));
+  document.querySelectorAll("[data-in-stock]").forEach((button) => button.addEventListener("click", async () => {
+    await supabase.from("product_variants").update({ in_stock: true }).eq("id", button.dataset.inStock);
+    toast("Marked in stock"); renderStock();
+  }));
+  document.querySelector("#csv-file").addEventListener("change", importCsv);
+}
+
+async function importCsv(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  const rows = text.split(/\r?\n/).map((line) => line.split(","));
+  for (const row of rows.slice(1)) {
+    if (row.length < 7) continue;
+    const [name, category, subcategory, tags, label, price, stock] = row.map((value) => value.trim());
+    if (!name) continue;
+    const { data: product } = await supabase.from("products").insert({
+      shop_id: shop.id, name, category, subcategory, search_tags: tags
+    }).select("id").single();
+    if (product) await supabase.from("product_variants").insert({
+      shop_id: shop.id, product_id: product.id, label, price: Number(price),
+      stock_qty: stock === "" ? null : Number(stock), in_stock: true
+    });
+  }
+  toast("CSV import complete"); renderStock();
+}
+
+function renderScanner() {
+  head("AI Bill Scanner");
+  app.insertAdjacentHTML("beforeend", `<div class="scanner-drop"><input type="file" id="bill-photo" accept="image/*" capture="environment"><p>Snap or upload a stock bill / parchi</p></div><div id="scan-result"></div>`);
+  document.querySelector("#bill-photo").addEventListener("change", async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    const blob = await compressImage(file);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/scan-bill`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${sessionData.session.access_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ image_base64: reader.result, shop_id: shop.id })
+      });
+      const result = await response.json();
+      if (!response.ok) return toast(result.error || "Scan failed", "error");
+      showScanReview(result.items || []);
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function showScanReview(items) {
+  const { data: products } = await supabase.from("products").select("*, product_variants(*)").eq("shop_id", shop.id);
+  const rows = items.map((item) => {
+    const matched = (products || []).find((product) => product.name.toLowerCase() === item.product_name.toLowerCase());
+    return { ...item, matched, qty_to_add: item.qty_to_add || 0, suggested_price: item.suggested_price || matched?.product_variants?.[0]?.price || 0 };
+  });
+  const target = document.querySelector("#scan-result");
+  target.innerHTML = `<div class="table-wrap"><table class="data-table"><thead><tr><th>Item</th><th>Match / New</th><th>Qty</th><th>Price</th></tr></thead><tbody>${rows.map((row, index) => `
+    <tr><td>${esc(row.product_name)}</td><td>${row.matched ? "Matched" : "New"}</td><td><input type="number" data-scan-qty="${index}" value="${esc(row.qty_to_add)}"></td><td><input type="number" data-scan-price="${index}" value="${esc(row.suggested_price)}"></td></tr>`).join("")}</tbody></table></div><button class="btn btn-primary" id="confirm-stock">Confirm & Update Stock</button>`;
+  document.querySelector("#confirm-stock").addEventListener("click", async () => {
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      row.qty_to_add = Number(document.querySelector(`[data-scan-qty="${index}"]`).value || 0);
+      row.suggested_price = Number(document.querySelector(`[data-scan-price="${index}"]`).value || 0);
+      if (row.matched) {
+        const variant = row.matched.product_variants?.[0];
+        if (variant) await supabase.from("product_variants").update({
+          stock_qty: (variant.stock_qty || 0) + row.qty_to_add, in_stock: true
+        }).eq("id", variant.id);
+      } else {
+        const { data: product } = await supabase.from("products").insert({
+          shop_id: shop.id, name: row.product_name, category: row.category,
+          subcategory: row.subcategory, search_tags: row.search_tags
+        }).select("id").single();
+        if (product) await supabase.from("product_variants").insert({
+          shop_id: shop.id, product_id: product.id, label: row.variant_label || "Standard",
+          price: row.suggested_price, stock_qty: row.qty_to_add, in_stock: true
+        });
+      }
+    }
+    toast("Stock updated"); renderScanner();
+  });
+}
+
+async function renderStats() {
+  head("Stats & Rewards");
+  app.insertAdjacentHTML("beforeend", `<div id="stats-content"><div class="skeleton"></div></div>`);
+  const { data: products } = await supabase.from("products").select("*, product_variants(*), replacement:replacement_product_id(*)").eq("shop_id", shop.id);
+  const variants = (products || []).flatMap((p) => p.product_variants || []);
+  const outCount = variants.filter((v) => !v.in_stock).length;
+  const newCount = (products || []).filter((p) => Date.now() - new Date(p.created_at).getTime() < 7 * 86400000).length;
+  const replacementCount = (products || []).filter((p) => p.replacement_product_id).length;
+  document.querySelector("#stats-content").innerHTML = `
+    <div class="kpi-grid"><div class="kpi"><small>Out of Stock</small><strong>${outCount}</strong></div><div class="kpi"><small>New Stock</small><strong>${newCount}</strong></div><div class="kpi"><small>Linked Replacements</small><strong>${replacementCount}</strong></div></div>
+    <div class="panel-card"><h3>Customer Milestone Rewards</h3><form id="reward-form" class="form-grid">
+      <label>Minimum Spend (₹)<input name="spend" type="number" value="500"></label>
+      <label>Minimum Orders<input name="orders" type="number" value="3"></label>
+      <label>Voucher Discount (₹)<input name="discount" type="number" value="50"></label>
+      <button class="btn btn-primary" type="submit">Generate Voucher</button>
+    </form></div><div id="customer-list" class="panel-card"></div>`;
+  document.querySelector("#reward-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const code = `DF${crypto.randomUUID().replace(/-/g,"").slice(0,8).toUpperCase()}`;
+    await supabase.from("vouchers").insert({
+      shop_id: shop.id, code, discount_amount: Number(form.get("discount")),
+      min_spend: Number(form.get("spend")), single_use: true, active: true
+    });
+    const url = `https://wa.me/?text=${encodeURIComponent(`Your DukanFlow reward voucher: ${code}`)}`;
+    toast(`Voucher generated: ${code}`); window.open(url, "_blank");
+  });
+  const { data: orders } = await supabase.from("orders").select("customer_name,customer_phone,total_amount").eq("shop_id", shop.id);
+  const totals = {};
+  (orders || []).forEach((order) => {
+    const key = order.customer_phone;
+    totals[key] ||= { name: order.customer_name, phone: key, spend: 0, count: 0 };
+    totals[key].spend += Number(order.total_amount); totals[key].count++;
+  });
+  document.querySelector("#customer-list").innerHTML = `<h3>Top Customers</h3>${Object.values(totals).sort((a,b) => b.spend-a.spend).slice(0,10).map((c) => `<p><strong>${esc(c.name)}</strong><br><small>${esc(c.phone)} · ${formatINR(c.spend)} · ${c.count} orders</small></p>`).join("") || "<p>No customers yet</p>"}`;
+}
+
+function renderProfile() {
+  head("Counter QR & Profile");
+  app.insertAdjacentHTML("beforeend", `
+    <div class="panel-card counter-poster" id="counter-poster">${shopLogoMarkup("poster-shop-logo")}<h2>${esc(shop.name)}</h2><p>Scan to order</p><div id="counter-qr" style="display:grid;place-items:center"></div></div>
+    <button class="btn btn-primary" id="print-qr">Print A5 Counter QR Poster</button>
+    <button class="btn btn-outline" id="share-status">Share on WhatsApp Status</button>
+    <form id="shop-profile" class="form-grid" style="margin-top:12px">
+      <div class="logo-control"><strong>Shop Logo</strong><div class="logo-control-row">${shopLogoMarkup("profile-shop-logo")}<div><label class="btn btn-outline logo-upload-label" for="shop-logo-file">Upload / Change Logo</label><input id="shop-logo-file" type="file" accept="image/*" hidden><button class="btn btn-outline" type="button" id="remove-shop-logo" ${shop.logo_url ? "" : "disabled"}>Remove Logo</button></div></div><small>Square image recommended; compressed before upload.</small></div>
+      <label>Shop Name<input name="name" value="${esc(shop.name)}" required></label>
+      <label>Shop Type<input name="shop_type" value="${esc(shop.shop_type || "")}"></label>
+      <label>WhatsApp Number<input name="whatsapp" value="${esc(shop.whatsapp_number || "")}" pattern="[0-9]{10,12}"></label>
+      <label>UPI ID<input name="upi" value="${esc(shop.upi_id || "")}"></label>
+      <label>Address<textarea name="address">${esc(shop.address || "")}</textarea></label>
+      <label>Open / Closed<select name="is_open"><option value="true" ${shop.is_open ? "selected" : ""}>Open</option><option value="false" ${!shop.is_open ? "selected" : ""}>Closed</option></select></label>
+      <button class="btn btn-primary" type="submit">Save Profile</button>
+    </form>
+    <div class="panel-card" id="blocked-list"><h3>Blocked Phones</h3></div>`);
+  const storeUrl = `${location.origin}${location.pathname.replace("admin.html","")}?shop=${encodeURIComponent(shop.slug)}`;
+  new QRCode(document.querySelector("#counter-qr"), { text: storeUrl, width: 220, height: 220 });
+  bindLogoFallbacks(app);
+  document.querySelector("#print-qr").addEventListener("click", () => window.print());
+  document.querySelector("#share-status").addEventListener("click", () => window.open(`https://wa.me/?text=${encodeURIComponent(storeUrl)}`, "_blank"));
+  document.querySelector("#shop-logo-file").addEventListener("change", uploadShopLogo);
+  document.querySelector("#remove-shop-logo").addEventListener("click", removeShopLogo);
+  document.querySelector("#shop-profile").addEventListener("submit", async (event) => {
+    event.preventEvent?.();
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const payload = { name: form.get("name"), shop_type: form.get("shop_type"), whatsapp_number: form.get("whatsapp"), upi_id: form.get("upi"), address: form.get("address"), is_open: form.get("is_open") === "true" };
+    const { error } = await supabase.from("shops").update(payload).eq("id", shop.id);
+    if (error) toast(error.message, "error"); else { shop = { ...shop, ...payload }; toast("Profile updated"); renderProfile(); }
+  });
+  supabase.from("blocked_phones").select("phone").eq("shop_id", shop.id).then(({ data }) => {
+    document.querySelector("#blocked-list").insertAdjacentHTML("beforeend", (data || []).map((row) => `<p>${esc(row.phone)}</p>`).join("") || "<p>None</p>");
+  });
+}
+
+function shopLogoMarkup(className) {
+  return shop.logo_url
+    ? `<img class="${className}" src="${esc(shop.logo_url)}" alt="${esc(shop.name)} logo">`
+    : `<span class="${className} logo-monogram" aria-label="${esc(shop.name)}">${esc(shopMonogram(shop.name))}</span>`;
+}
+
+function bindLogoFallbacks(root) {
+  root.querySelectorAll("img.shop-logo,img.poster-shop-logo,img.profile-shop-logo,img.receipt-shop-logo").forEach((image) => {
+    image.addEventListener("error", () => {
+      const fallback = document.createElement("span");
+      fallback.className = `${image.className} logo-monogram`;
+      fallback.textContent = shopMonogram(shop.name);
+      image.replaceWith(fallback);
+    }, { once: true });
+  });
+}
+
+async function uploadShopLogo(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const image = await compressImage(file);
+    const path = `${shop.id}/logo.jpg`;
+    const { error: uploadError } = await supabase.storage.from("product-images").upload(path, image, {
+      contentType: "image/jpeg",
+      upsert: true
+    });
+    if (uploadError) return toast(uploadError.message, "error");
+    const logoUrl = `${supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl}?v=${Date.now()}`;
+    const { error: updateError } = await supabase.from("shops").update({ logo_url: logoUrl }).eq("id", shop.id);
+    if (updateError) return toast(updateError.message, "error");
+    shop.logo_url = logoUrl;
+    toast("Shop logo updated");
+    renderProfile();
+  } catch (error) {
+    toast(error instanceof Error ? error.message : "Logo upload failed", "error");
+  }
+}
+
+async function removeShopLogo() {
+  const { error: updateError } = await supabase.from("shops").update({ logo_url: null }).eq("id", shop.id);
+  if (updateError) return toast(updateError.message, "error");
+  const { error: removeError } = await supabase.storage.from("product-images").remove([`${shop.id}/logo.jpg`]);
+  shop.logo_url = null;
+  if (removeError) toast(`Logo link removed, but stored image cleanup failed: ${removeError.message}`, "error");
+  else toast("Shop logo removed");
+  renderProfile();
+}
+
+function openSheet(content) {
+  const backdrop = document.createElement("div");
+  backdrop.className = "bottom-sheet-backdrop";
+  backdrop.innerHTML = `<section class="bottom-sheet"><div class="sheet-grip"></div>${content}</section>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelectorAll(".sheet-close").forEach((button) => button.addEventListener("click", () => backdrop.remove()));
+  backdrop.addEventListener("click", (event) => { if (event.target === backdrop) backdrop.remove(); });
+}
+function closeSheet() { document.querySelector(".bottom-sheet-backdrop")?.remove(); }
+
+init();
