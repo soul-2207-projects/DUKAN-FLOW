@@ -3,6 +3,15 @@ import { esc, formatINR, slugify, toast, compressImage, shopMonogram } from "./u
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#superadmin-app");
+const shopThemes = [
+  ["zomato-coral", "Classic Coral", "Coral red"],
+  ["blinkit-green", "Fresh Green", "Grocery green"],
+  ["diwali-gold", "Diwali Gold", "Maroon & gold"],
+  ["christmas-eve", "Christmas Eve", "Pine green"],
+  ["holi-fest", "Holi Fest", "Vibrant magenta"],
+  ["eid-emerald", "Eid Emerald", "Emerald & gold"],
+  ["midnight-canteen", "Midnight Canteen", "Night mode"]
+];
 
 async function init() {
   document.querySelector("#superadmin-logout").addEventListener("click", logout);
@@ -43,6 +52,7 @@ async function render() {
     <article class="panel-card" data-shop="${esc(shop.id)}">
       <header class="super-shop-header">${shopLogoMarkup(shop, "super-shop-logo")}<strong>${esc(shop.name)}</strong><span class="status-badge ${esc(shop.subscription_status)}">${esc(shop.subscription_status[0].toUpperCase() + shop.subscription_status.slice(1))}</span></header>
       <small>${esc(shop.owner_email || "")} · Renews ${esc(shop.subscription_ends_at ? new Date(shop.subscription_ends_at).toLocaleDateString("en-IN") : "—")}</small>
+      <div class="activation-pin-row"><div><small>SHOP ACTIVATION PIN</small><code>${esc(shop.activation_pin || "Not set")}</code></div><button class="btn btn-outline" type="button" data-copy-activation-pin="${esc(shop.activation_pin || "")}" ${shop.activation_pin ? "" : "disabled"}>Copy PIN</button></div>
       <div class="order-actions">
         <button class="btn btn-outline" data-edit> Edit Shop</button>
         <button class="btn btn-outline" data-pause>${shop.subscription_status === "paused" ? "Activate" : "Pause"}</button>
@@ -56,6 +66,9 @@ async function render() {
     card.querySelector("[data-pause]").addEventListener("click", () => togglePause(card.dataset.shop));
     card.querySelector("[data-extend]").addEventListener("click", () => extendShop(card.dataset.shop));
   });
+  document.querySelectorAll("[data-copy-activation-pin]").forEach((button) => button.addEventListener("click", () => {
+    copyActivationPin(button.dataset.copyActivationPin);
+  }));
   bindLogoFallbacks(document.querySelector("#shops-list"), rows);
 }
 
@@ -137,8 +150,9 @@ function openOnboard() {
     }
     const url = `${location.origin}${location.pathname.replace("superadmin.html","")}index.html?shop=${encodeURIComponent(slug)}`;
     backdrop.querySelector("#onboard-result").innerHTML = `
-      <div class="panel-card"><strong>Shop created</strong><p><a href="${esc(url)}" target="_blank">${esc(url)}</a></p><div id="onboard-qr"></div></div>`;
+      <div class="panel-card onboard-success-card"><strong>Shop created</strong><p><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p><div class="activation-pin-row"><div><small>SHOP ACTIVATION PIN</small><code>${esc(shop.activation_pin || "Not set")}</code></div><button class="btn btn-outline" id="copy-onboard-pin" type="button" ${shop.activation_pin ? "" : "disabled"}>Copy PIN</button></div><div id="onboard-qr"></div></div>`;
     new QRCode(backdrop.querySelector("#onboard-qr"), { text: url, width: 180, height: 180 });
+    backdrop.querySelector("#copy-onboard-pin").addEventListener("click", () => copyActivationPin(shop.activation_pin));
     toast("Shop onboarded"); render();
   });
 }
@@ -187,10 +201,13 @@ function openEditShop(shop) {
       <label>WhatsApp Number<input name="whatsapp_number" value="${esc(shop.whatsapp_number || "")}" pattern="[0-9]{10,12}"></label>
       <label>Address<textarea name="address">${esc(shop.address || "")}</textarea></label>
       <div class="logo-control"><strong>Shop Logo</strong><div class="logo-control-row"><span id="edit-logo-preview">${shopLogoMarkup(shop, "profile-shop-logo")}</span><div><label class="btn btn-outline logo-upload-label" for="edit-shop-logo">Upload / Change Logo</label><input id="edit-shop-logo" name="logo" type="file" accept="image/*" hidden><button class="btn btn-outline" type="button" id="edit-remove-logo">${shop.logo_url ? "Remove Logo" : "Logo Removed"}</button></div></div></div>
+      ${themeChooserMarkup(shop.theme_key)}
+      <label class="theme-banner-field">Festive Banner<input name="festive_banner" value="${esc(shop.festive_banner || "")}" maxlength="120" placeholder="e.g. Diwali special — free delivery today"></label>
       <button class="btn btn-primary" type="submit">Save Shop</button>
     </form></section>`;
   document.body.appendChild(backdrop);
   const form = backdrop.querySelector("#edit-shop-form");
+  bindThemeChooser(form);
   backdrop.querySelector("#close-edit-shop").addEventListener("click", () => backdrop.remove());
   const preview = backdrop.querySelector("#edit-logo-preview");
   backdrop.querySelector("#edit-shop-logo").addEventListener("change", (event) => {
@@ -222,7 +239,9 @@ function openEditShop(shop) {
       name: values.get("name"),
       upi_id: values.get("upi_id") || null,
       whatsapp_number: values.get("whatsapp_number") || null,
-      address: values.get("address") || null
+      address: values.get("address") || null,
+      theme_key: values.get("theme_key"),
+      festive_banner: String(values.get("festive_banner") || "").trim() || null
     };
     const logoFile = values.get("logo");
     try {
@@ -243,6 +262,56 @@ function openEditShop(shop) {
       toast(error instanceof Error ? error.message : "Shop update failed", "error");
     }
   });
+}
+
+function themeChooserMarkup(currentTheme = "zomato-coral") {
+  const selectedTheme = shopThemes.some(([key]) => key === currentTheme) ? currentTheme : "zomato-coral";
+  return `<fieldset class="theme-settings"><legend>Storefront Theme</legend><div class="theme-choice-grid">${shopThemes.map(([key, name, detail]) => `
+    <button class="theme-choice ${key === selectedTheme ? "active" : ""}" type="button" data-theme-choice="${key}" aria-pressed="${key === selectedTheme}">
+      <span class="theme-preview theme-preview-${key}" aria-hidden="true"><i></i><b></b></span><strong>${esc(name)}</strong><small>${esc(detail)}</small>
+    </button>`).join("")}</div><input type="hidden" name="theme_key" value="${selectedTheme}"></fieldset>`;
+}
+
+function bindThemeChooser(form) {
+  const themeInput = form.elements.theme_key;
+  form.querySelectorAll("[data-theme-choice]").forEach((button) => button.addEventListener("click", () => {
+    themeInput.value = button.dataset.themeChoice;
+    form.querySelectorAll("[data-theme-choice]").forEach((choice) => {
+      const selected = choice === button;
+      choice.classList.toggle("active", selected);
+      choice.setAttribute("aria-pressed", String(selected));
+    });
+  }));
+}
+
+async function copyActivationPin(pin) {
+  if (!pin) return toast("No activation PIN is available.", "error");
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(pin);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+  if (!copied) {
+    const input = document.createElement("textarea");
+    input.value = pin;
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+    input.select();
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    } finally {
+      input.remove();
+    }
+  }
+  if (!copied) return toast("Unable to copy activation PIN. Please copy it manually.", "error");
+  toast("Activation PIN copied");
 }
 
 init();

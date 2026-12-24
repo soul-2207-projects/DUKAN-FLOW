@@ -17,6 +17,10 @@ let receiptHandoffPending = false;
 let receiptHandoffWentHidden = false;
 let receiptHandoffArmTimer;
 let receiptHandoffToastAt = 0;
+const shopThemeKeys = [
+  "zomato-coral", "blinkit-green", "diwali-gold", "christmas-eve",
+  "holi-fest", "eid-emerald", "midnight-canteen"
+];
 
 function getShopSlug() {
   const param = new URLSearchParams(location.search).get("shop");
@@ -41,7 +45,7 @@ async function loadShop() {
   app.innerHTML = `<main class="store-main"><div class="skeleton"></div></main>`;
   const { data, error } = await supabase
     .from("shops")
-    .select("*")
+    .select("id,name,slug,shop_type,whatsapp_number,upi_id,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner")
     .eq("slug", slug)
     .maybeSingle();
   if (error || !data) {
@@ -53,9 +57,8 @@ async function loadShop() {
     return;
   }
   shop = data;
+  document.body.dataset.theme = shopThemeKeys.includes(shop.theme_key) ? shop.theme_key : "zomato-coral";
   document.title = shop.name;
-  document.documentElement.style.setProperty("--primary", "#E23744");
-  document.documentElement.style.setProperty("--primary-dark", "#C81E2B");
   await loadCatalog();
   renderStore();
 }
@@ -87,7 +90,7 @@ function shopLogoMarkup(className = "shop-logo") {
 function renderStore() {
   const categories = ["All", ...new Set(products.map((product) => product.category).filter(Boolean))];
   app.innerHTML = `
-    <header class="topbar"><div class="shop-head">
+    <header class="topbar">${shop.festive_banner ? `<div class="festive-banner"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>${esc(shop.festive_banner)}</div>` : ""}<div class="shop-head">
       <div class="shop-brand">${shopLogoMarkup("brand-icon shop-logo")}
       <div class="brand-copy"><strong>${esc(shop.name)}</strong>
       <div class="shop-status-row"><span class="status-badge storefront-open"><i class="status-dot ${shop.is_open ? "open" : ""}"></i>${shop.is_open ? "Open" : "Closed"}</span><span class="delivery-pill">15–20 mins · Direct Order</span></div>

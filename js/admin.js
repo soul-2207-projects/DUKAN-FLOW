@@ -15,6 +15,15 @@ const tabs = [
   ["stats", "Stats", `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`],
   ["profile", "QR & Profile", `<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><rect x="3" y="15" width="6" height="6"/><path d="M15 15h3v3h-3zM21 21h-3M21 15v3"/></svg>`]
 ];
+const shopThemes = [
+  ["zomato-coral", "Classic Coral", "Coral red"],
+  ["blinkit-green", "Fresh Green", "Grocery green"],
+  ["diwali-gold", "Diwali Gold", "Maroon & gold"],
+  ["christmas-eve", "Christmas Eve", "Pine green"],
+  ["holi-fest", "Holi Fest", "Vibrant magenta"],
+  ["eid-emerald", "Eid Emerald", "Emerald & gold"],
+  ["midnight-canteen", "Midnight Canteen", "Night mode"]
+];
 
 async function init() {
   document.querySelector("#admin-logout").addEventListener("click", logout);
@@ -710,10 +719,13 @@ function renderProfile() {
       <label>UPI ID<input name="upi" value="${esc(shop.upi_id || "")}"></label>
       <label>Address<textarea name="address">${esc(shop.address || "")}</textarea></label>
       <label>Open / Closed<select name="is_open"><option value="true" ${shop.is_open ? "selected" : ""}>Open</option><option value="false" ${!shop.is_open ? "selected" : ""}>Closed</option></select></label>
+      ${themeChooserMarkup(shop.theme_key)}
+      <label class="theme-banner-field">Festive Banner<input name="festive_banner" value="${esc(shop.festive_banner || "")}" maxlength="120" placeholder="e.g. Diwali special — free delivery today"></label>
       <button class="btn btn-primary" type="submit">Save Profile</button>
     </form>
     <div class="panel-card" id="blocked-list"><h3>Blocked Phones</h3></div>`);
   new QRCode(document.querySelector("#counter-qr"), { text: storeUrl, width: 220, height: 220 });
+  bindThemeChooser(document.querySelector("#shop-profile"));
   bindLogoFallbacks(app);
   document.querySelector("#print-qr").addEventListener("click", () => window.print());
   document.querySelector("#share-status").addEventListener("click", () => window.open(`https://wa.me/?text=${encodeURIComponent(storeUrl)}`, "_blank"));
@@ -730,13 +742,42 @@ function renderProfile() {
     event.preventEvent?.();
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const payload = { name: form.get("name"), shop_type: form.get("shop_type"), whatsapp_number: form.get("whatsapp"), upi_id: form.get("upi"), address: form.get("address"), is_open: form.get("is_open") === "true" };
+    const payload = {
+      name: form.get("name"),
+      shop_type: form.get("shop_type"),
+      whatsapp_number: form.get("whatsapp"),
+      upi_id: form.get("upi"),
+      address: form.get("address"),
+      is_open: form.get("is_open") === "true",
+      theme_key: form.get("theme_key"),
+      festive_banner: String(form.get("festive_banner") || "").trim() || null
+    };
     const { error } = await supabase.from("shops").update(payload).eq("id", shop.id);
     if (error) toast(error.message, "error"); else { shop = { ...shop, ...payload }; toast("Profile updated"); renderProfile(); }
   });
   supabase.from("blocked_phones").select("phone").eq("shop_id", shop.id).then(({ data }) => {
     document.querySelector("#blocked-list").insertAdjacentHTML("beforeend", (data || []).map((row) => `<p>${esc(row.phone)}</p>`).join("") || "<p>None</p>");
   });
+}
+
+function themeChooserMarkup(currentTheme = "zomato-coral") {
+  const selectedTheme = shopThemes.some(([key]) => key === currentTheme) ? currentTheme : "zomato-coral";
+  return `<fieldset class="theme-settings"><legend>Storefront Theme</legend><div class="theme-choice-grid">${shopThemes.map(([key, name, detail]) => `
+    <button class="theme-choice ${key === selectedTheme ? "active" : ""}" type="button" data-theme-choice="${key}" aria-pressed="${key === selectedTheme}">
+      <span class="theme-preview theme-preview-${key}" aria-hidden="true"><i></i><b></b></span><strong>${esc(name)}</strong><small>${esc(detail)}</small>
+    </button>`).join("")}</div><input type="hidden" name="theme_key" value="${selectedTheme}"></fieldset>`;
+}
+
+function bindThemeChooser(form) {
+  const themeInput = form.elements.theme_key;
+  form.querySelectorAll("[data-theme-choice]").forEach((button) => button.addEventListener("click", () => {
+    themeInput.value = button.dataset.themeChoice;
+    form.querySelectorAll("[data-theme-choice]").forEach((choice) => {
+      const selected = choice === button;
+      choice.classList.toggle("active", selected);
+      choice.setAttribute("aria-pressed", String(selected));
+    });
+  }));
 }
 
 async function copyShopLink(url) {

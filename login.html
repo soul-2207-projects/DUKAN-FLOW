@@ -12,44 +12,84 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="auth-page">
-  <main class="auth-shell">
-    <div class="brand-lockup"><span class="brand-mark">D</span><strong>DukanFlow</strong></div>
-    <div class="auth-card">
-      <div class="tabs" id="auth-tabs" role="tablist">
-        <button class="tab active" type="button" role="tab" aria-selected="true" aria-controls="login-form" data-auth-tab="login">Partner Login</button>
-        <button class="tab" type="button" role="tab" aria-selected="false" aria-controls="signup-form" data-auth-tab="signup">Shop Activation</button>
+  <main class="auth-layout">
+    <section class="auth-brand-panel" aria-labelledby="portal-title">
+      <a class="auth-brand-lockup" href="index.html" aria-label="DukanFlow home">
+        <span class="brand-mark">D</span><strong>DukanFlow</strong><span class="auth-brand-label">PARTNER PORTAL</span>
+      </a>
+      <div class="auth-brand-content">
+        <span class="auth-eyebrow">YOUR SHOP, ONLINE</span>
+        <h1 id="portal-title">Run Your Digital Storefront in 5 Minutes</h1>
+        <p>Everything you need to serve your neighborhood, without giving away your margins.</p>
+        <ul class="auth-feature-list">
+          <li><span class="auth-feature-icon"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M6 12h12M9 17h6"/><path d="M5 4l14 16"/></svg></span><span><strong>0% Commission</strong><small>Direct WhatsApp orders</small></span></li>
+          <li><span class="auth-feature-icon"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4zM8 9h8M8 13h5"/><path d="M8 3v4M16 3v4"/></svg></span><span><strong>Know your numbers</strong><small>Live stock, vouchers &amp; revenue analytics</small></span></li>
+          <li><span class="auth-feature-icon"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12l2.5 2.5L16.5 9"/><path d="M12 3v2M21 12h-2"/></svg></span><span><strong>Make it yours</strong><small>Custom shop logo &amp; festival themes</small></span></li>
+        </ul>
       </div>
-      <form id="login-form">
-        <label>Email<input type="email" name="email" required autocomplete="email"></label>
-        <label>Password<input type="password" name="password" required minlength="6" autocomplete="current-password"></label>
-        <div class="auth-link-row"><button class="auth-text-button" id="forgot-password" type="button">Forgot Password?</button></div>
-        <button class="btn btn-primary btn-wide" type="submit">Login</button>
-      </form>
-      <form id="signup-form" hidden>
-        <label>Shop Email<input type="email" name="email" required autocomplete="email"></label>
-        <label>Shop Name<input name="shop_name" required></label>
-        <label>Password<input type="password" name="password" required minlength="6" autocomplete="new-password"></label>
-        <button class="btn btn-primary btn-wide" type="submit">Activate Shop</button>
-      </form>
-      <section id="reset-view" class="auth-inline-view" hidden aria-labelledby="reset-heading">
-        <div class="auth-view-heading"><button class="auth-back" id="reset-back" type="button" aria-label="Back to login">←</button><div><h2 id="reset-heading">Reset your password</h2><p>We’ll email you a secure link to set a new password.</p></div></div>
-        <form id="reset-form">
-          <label>Email<input type="email" name="email" required autocomplete="email"></label>
-          <button class="btn btn-primary btn-wide" type="submit">Send Reset Link</button>
-          <p id="reset-message" class="form-message" role="status" aria-live="polite"></p>
-        </form>
-      </section>
-      <section id="recovery-view" class="auth-inline-view" hidden aria-labelledby="recovery-heading">
-        <div class="auth-view-heading"><div><h2 id="recovery-heading">Set New Password</h2><p>Choose a new password for your partner account.</p></div></div>
-        <form id="recovery-form">
-          <label>New Password<input type="password" name="password" required minlength="6" autocomplete="new-password"></label>
-          <label>Confirm Password<input type="password" name="confirm_password" required minlength="6" autocomplete="new-password"></label>
-          <button class="btn btn-primary btn-wide" type="submit">Update Password</button>
-          <p id="recovery-message" class="form-message" role="status" aria-live="polite"></p>
-        </form>
-      </section>
-      <p id="auth-message" class="form-message" role="status" aria-live="polite"></p>
-    </div>
+      <div class="auth-brand-footer"><span class="auth-live-dot"></span>Built for independent Indian businesses</div>
+    </section>
+
+    <section class="auth-form-panel" aria-label="Partner account">
+      <div class="auth-form-wrap">
+        <div class="auth-mobile-brand"><span class="brand-mark">D</span><strong>DukanFlow</strong></div>
+        <div class="auth-card">
+          <section id="login-view" class="auth-inline-view" aria-labelledby="login-heading">
+            <div class="auth-view-heading"><div><span class="auth-form-kicker">WELCOME BACK</span><h2 id="login-heading">Partner Login</h2><p>Sign in to manage your digital storefront.</p></div></div>
+            <form id="login-form">
+              <label>Email<input type="email" name="email" required autocomplete="email" placeholder="you@yourshop.in"></label>
+              <label>Password
+                <span class="password-input-wrap"><input type="password" name="password" required minlength="6" autocomplete="current-password" placeholder="Enter your password"><button class="password-toggle" id="toggle-login-password" type="button" aria-label="Show password" aria-pressed="false"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
+              </label>
+              <div class="auth-link-row"><button class="auth-text-button" id="forgot-password" type="button">Forgot Password?</button></div>
+              <button class="btn btn-primary btn-wide auth-submit" type="submit">Login <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+            </form>
+          </section>
+
+          <section id="reset-view" class="auth-inline-view" hidden aria-labelledby="reset-heading">
+            <div class="auth-view-heading"><button class="auth-back" id="reset-back" type="button" aria-label="Back to login"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg></button><div><span class="auth-form-kicker">ACCOUNT RECOVERY</span><h2 id="reset-heading">Reset your password</h2><p>We’ll email you a secure link to set a new password.</p></div></div>
+            <form id="reset-form">
+              <label>Email<input type="email" name="email" required autocomplete="email" placeholder="you@yourshop.in"></label>
+              <button class="btn btn-primary btn-wide auth-submit" type="submit">Send Reset Link</button>
+              <p id="reset-message" class="form-message" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+
+          <section id="recovery-view" class="auth-inline-view" hidden aria-labelledby="recovery-heading">
+            <div class="auth-view-heading"><div><span class="auth-form-kicker">ACCOUNT RECOVERY</span><h2 id="recovery-heading">Set New Password</h2><p>Choose a new password for your partner account.</p></div></div>
+            <form id="recovery-form">
+              <label>New Password<input type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="At least 6 characters"></label>
+              <label>Confirm Password<input type="password" name="confirm_password" required minlength="6" autocomplete="new-password" placeholder="Enter it once more"></label>
+              <button class="btn btn-primary btn-wide auth-submit" type="submit">Update Password</button>
+              <p id="recovery-message" class="form-message" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+
+          <section id="activation-view" class="auth-inline-view" hidden aria-labelledby="activation-heading">
+            <div class="auth-view-heading"><button class="auth-back" id="activation-back" type="button" aria-label="Back to login"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg></button><div><span class="auth-form-kicker">NEW PARTNER SETUP</span><h2 id="activation-heading">Activate your shop</h2><p>Enter the details shared by your DukanFlow partner.</p></div></div>
+            <form id="activation-verify-form">
+              <div class="activation-step-label"><span>01</span> Verify your shop PIN</div>
+              <label>Owner Email<input type="email" name="email" required autocomplete="email" placeholder="you@yourshop.in"></label>
+              <label>6-digit Activation PIN<input type="text" name="pin" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" placeholder="••••••"></label>
+              <button class="btn btn-primary btn-wide auth-submit" type="submit">Verify PIN</button>
+              <p id="activation-verify-message" class="form-message" role="status" aria-live="polite"></p>
+            </form>
+            <form id="signup-form" hidden>
+              <div class="activation-step-label"><span>02</span> Create your partner account</div>
+              <div class="verified-shop-card"><small>VERIFIED SHOP</small><strong id="verified-shop-name"></strong></div>
+              <label>Owner Name<input type="text" name="full_name" required autocomplete="name" placeholder="Your full name"></label>
+              <label>Create Password<input type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="At least 6 characters"></label>
+              <div class="activation-actions"><button class="btn btn-outline" id="activation-edit" type="button">Back</button><button class="btn btn-primary" type="submit">Activate Shop</button></div>
+              <p id="activation-account-message" class="form-message" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+
+          <p id="auth-message" class="form-message" role="status" aria-live="polite"></p>
+        </div>
+        <div class="auth-footer" id="auth-footer"><span>First-time partner?</span><button class="auth-text-button" id="open-activation" type="button">Activate your shop with PIN <span aria-hidden="true">→</span></button></div>
+        <p class="auth-legal">A smarter digital storefront for your neighborhood.</p>
+      </div>
+    </section>
   </main>
   <script type="module" src="js/login.js"></script>
 </body>

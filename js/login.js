@@ -1,31 +1,31 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
-import { slugify, toast } from "./utils.js";
+import { toast } from "./utils.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const loginForm = document.querySelector("#login-form");
 const signupForm = document.querySelector("#signup-form");
 const authMessage = document.querySelector("#auth-message");
-const authTabs = document.querySelector("#auth-tabs");
+const loginView = document.querySelector("#login-view");
 const resetView = document.querySelector("#reset-view");
 const resetForm = document.querySelector("#reset-form");
 const resetMessage = document.querySelector("#reset-message");
 const recoveryView = document.querySelector("#recovery-view");
 const recoveryForm = document.querySelector("#recovery-form");
 const recoveryMessage = document.querySelector("#recovery-message");
+const activationView = document.querySelector("#activation-view");
+const activationVerifyForm = document.querySelector("#activation-verify-form");
+const activationVerifyMessage = document.querySelector("#activation-verify-message");
+const activationAccountMessage = document.querySelector("#activation-account-message");
+const authFooter = document.querySelector("#auth-footer");
 let recoveryMode = hasRecoveryMarker();
+let verifiedActivation = null;
 
-function selectAuthTab(view) {
-  const loginSelected = view === "login";
-  authTabs.hidden = false;
-  document.querySelectorAll("[data-auth-tab]").forEach((tab) => {
-    const selected = tab.dataset.authTab === view;
-    tab.classList.toggle("active", selected);
-    tab.setAttribute("aria-selected", String(selected));
-  });
-  loginForm.hidden = !loginSelected;
-  signupForm.hidden = loginSelected;
-  resetView.hidden = true;
-  recoveryView.hidden = true;
+function showAuthView(view) {
+  loginView.hidden = view !== "login";
+  resetView.hidden = view !== "reset";
+  recoveryView.hidden = view !== "recovery";
+  activationView.hidden = view !== "activation";
+  authFooter.hidden = view !== "login";
   authMessage.textContent = "";
 }
 
@@ -36,11 +36,7 @@ function hasRecoveryMarker() {
 }
 
 function showResetView() {
-  authTabs.hidden = true;
-  loginForm.hidden = true;
-  signupForm.hidden = true;
-  recoveryView.hidden = true;
-  resetView.hidden = false;
+  showAuthView("reset");
   resetMessage.textContent = "";
   const loginEmail = loginForm.elements.email.value.trim();
   if (loginEmail) resetForm.elements.email.value = loginEmail;
@@ -49,21 +45,47 @@ function showResetView() {
 
 function showRecoveryView() {
   recoveryMode = true;
-  authTabs.hidden = true;
-  loginForm.hidden = true;
-  signupForm.hidden = true;
-  resetView.hidden = true;
-  recoveryView.hidden = false;
+  showAuthView("recovery");
   recoveryMessage.textContent = "";
   recoveryForm.elements.password.focus();
 }
 
-document.querySelectorAll("[data-auth-tab]").forEach((tab) => {
-  tab.addEventListener("click", () => selectAuthTab(tab.dataset.authTab));
-});
+function showActivationView() {
+  verifiedActivation = null;
+  activationVerifyForm.hidden = false;
+  signupForm.hidden = true;
+  activationVerifyMessage.textContent = "";
+  activationAccountMessage.textContent = "";
+  showAuthView("activation");
+  activationVerifyForm.elements.email.focus();
+}
 
 document.querySelector("#forgot-password").addEventListener("click", showResetView);
-document.querySelector("#reset-back").addEventListener("click", () => selectAuthTab("login"));
+document.querySelector("#reset-back").addEventListener("click", () => showAuthView("login"));
+document.querySelector("#open-activation").addEventListener("click", showActivationView);
+document.querySelector("#activation-back").addEventListener("click", () => showAuthView("login"));
+document.querySelector("#activation-edit").addEventListener("click", () => {
+  verifiedActivation = null;
+  activationVerifyForm.hidden = false;
+  signupForm.hidden = true;
+  activationAccountMessage.textContent = "";
+  activationVerifyForm.elements.email.focus();
+});
+activationVerifyForm.elements.pin.addEventListener("input", (event) => {
+  event.currentTarget.value = event.currentTarget.value.replace(/\D/g, "").slice(0, 6);
+});
+
+document.querySelector("#toggle-login-password").addEventListener("click", (event) => {
+  const button = event.currentTarget;
+  const passwordInput = loginForm.elements.password;
+  const showing = passwordInput.type === "password";
+  passwordInput.type = showing ? "text" : "password";
+  button.setAttribute("aria-pressed", String(showing));
+  button.setAttribute("aria-label", showing ? "Hide password" : "Show password");
+  button.innerHTML = showing
+    ? `<svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8"/><path d="M9.9 5.2A11 11 0 0112 5c6.5 0 10 7 10 7a15 15 0 01-3 3.9M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7a10 10 0 004.1-.9"/></svg>`
+    : `<svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+});
 
 supabase.auth.onAuthStateChange((event) => {
   if (event === "PASSWORD_RECOVERY") showRecoveryView();
@@ -98,6 +120,98 @@ loginForm.addEventListener("submit", async (event) => {
   } finally {
     button.disabled = false;
     button.textContent = "Login";
+  }
+});
+
+activationVerifyForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = activationVerifyForm.querySelector('button[type="submit"]');
+  const values = new FormData(activationVerifyForm);
+  const email = String(values.get("email")).trim();
+  const pin = String(values.get("pin")).trim();
+  button.disabled = true;
+  button.textContent = "Verifying...";
+  activationVerifyMessage.classList.remove("success");
+  activationVerifyMessage.textContent = "";
+  try {
+    const { data, error } = await supabase.rpc("verify_shop_activation_pin", {
+      p_email: email,
+      p_pin: pin
+    });
+    if (error) throw error;
+    const result = Array.isArray(data) ? data[0] : data;
+    if (!result?.valid) throw new Error(result?.reason || "Email or activation PIN is invalid.");
+    if (!result.activation_token || !result.shop_name) {
+      throw new Error("PIN verification did not return the required shop activation details.");
+    }
+    verifiedActivation = {
+      email,
+      shopName: result.shop_name,
+      activationToken: result.activation_token
+    };
+    document.querySelector("#verified-shop-name").textContent = result.shop_name;
+    activationVerifyForm.hidden = true;
+    signupForm.hidden = false;
+    activationAccountMessage.textContent = "";
+    signupForm.elements.full_name.focus();
+  } catch (error) {
+    activationVerifyMessage.textContent = error instanceof Error
+      ? error.message
+      : "Unable to verify this activation PIN.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Verify PIN";
+  }
+});
+
+signupForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = signupForm.querySelector('button[type="submit"]');
+  const values = new FormData(signupForm);
+  const ownerName = String(values.get("full_name")).trim();
+  const password = String(values.get("password"));
+  activationAccountMessage.classList.remove("success");
+  activationAccountMessage.textContent = "";
+  if (!verifiedActivation) {
+    activationAccountMessage.textContent = "Verify your shop PIN before creating an account.";
+    signupForm.hidden = true;
+    activationVerifyForm.hidden = false;
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Activating...";
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email: verifiedActivation.email,
+      password,
+      options: { data: { full_name: ownerName, activation_token: verifiedActivation.activationToken } }
+    });
+    if (error) throw error;
+    if (!data.user) throw new Error("Account creation did not return a user.");
+    if (data.session) {
+      await redirectForUser(data.user);
+      return;
+    }
+    const { data: loginData, error: loginError } = await supabase.auth.signInWithPassword({
+      email: verifiedActivation.email,
+      password
+    });
+    if (loginError) {
+      if (loginError.code === "email_not_confirmed" || /email not confirmed/i.test(loginError.message)) {
+        activationAccountMessage.textContent = "Account created. Check your email for a confirmation link, then return here to log in.";
+        return;
+      }
+      throw loginError;
+    }
+    if (!loginData.user) throw new Error("Account created, but automatic sign-in did not return a user.");
+    await redirectForUser(loginData.user);
+  } catch (error) {
+    activationAccountMessage.textContent = error instanceof Error
+      ? error.message
+      : "Unable to activate this shop.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Activate Shop";
   }
 });
 
@@ -163,31 +277,6 @@ recoveryForm.addEventListener("submit", async (event) => {
   }
 });
 
-signupForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = new FormData(signupForm);
-  const email = String(form.get("email")).trim();
-  const shopName = String(form.get("shop_name")).trim();
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password: String(form.get("password"))
-  });
-  if (error) return toast(error.message, "error");
-  toast("Activation submitted. Confirm your email if required.");
-  if (data.user) {
-    const slug = `${slugify(shopName)}-${crypto.randomUUID().slice(0, 4)}`;
-    await supabase.from("shops").insert({
-      name: shopName,
-      slug,
-      owner_email: email,
-      owner_id: data.user.id,
-      subscription_status: "trial",
-      is_open: true
-    });
-    await redirectForUser(data.user);
-  }
-});
-
 supabase.auth.getSession().then(async ({ data }) => {
   if (data.session && !recoveryMode) {
     try {
@@ -201,4 +290,4 @@ supabase.auth.getSession().then(async ({ data }) => {
 });
 
 if (recoveryMode) showRecoveryView();
-else selectAuthTab("login");
+else showAuthView("login");

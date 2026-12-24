@@ -7,8 +7,9 @@ DukanFlow is a production-oriented, static multi-tenant storefront and shop admi
 1. Create a Supabase project.
 2. Open the SQL Editor and run `supabase/schema.sql`.
 3. Run `supabase/voucher_upgrade.sql` in the SQL Editor to add voucher validation and usage tracking.
-4. In Supabase Auth URL Configuration, add the deployed domain and `localhost`/preview domains to the allowed redirect URLs.
-5. Create a first super-admin account through Signup or the Supabase dashboard, then run:
+4. Run `supabase/theme_activation_upgrade.sql` to add PIN-protected shop activation and storefront theme settings.
+5. In Supabase Auth URL Configuration, add the deployed domain and `localhost`/preview domains to the allowed redirect URLs.
+6. Create a first super-admin account through the Supabase dashboard, then run:
 
 ```sql
 update public.profiles
@@ -16,17 +17,13 @@ set role = 'super_admin'
 where email = 'admin@example.com';
 ```
 
-6. Add this secret to Edge Functions:
+7. Add this secret to Edge Functions:
 
 ```text
 GROQ_API_KEY=your_groq_api_key
 ```
 
-For a project where the earlier schema is already installed, add the white-label shop logo field in the SQL Editor:
-
-```sql
-alter table public.shops add column if not exists logo_url text;
-```
+The theme/activation migration also ensures `logo_url` exists for older projects.
 
 ## 2. Configure the frontend
 
@@ -65,9 +62,9 @@ The function still validates the Supabase JWT and role itself.
 
 ## 5. First shop activation
 
-Open `login.html`, choose **Shop Activation**, enter the shop email and name, and create the password.
+In the Super Admin dashboard, onboard the shop and share its six-digit activation PIN with the owner. On `login.html`, choose **Activate your shop with PIN**, verify the owner email and PIN, then create the owner account and password. The PIN verification returns a short-lived server-side activation token; the auth trigger only links the shop after a valid token is included during account creation.
 
-The auth trigger links the account to a matching pre-created shop row through `owner_email`, or the activation page creates a trial shop directly.
+The storefront theme and optional festive banner can be changed from the shop's QR & Profile tab or by a Super Admin in Edit Shop.
 
 Shopkeepers are assigned the `shopkeeper` role by default. Only a super-admin can grant `super_admin`.
 
