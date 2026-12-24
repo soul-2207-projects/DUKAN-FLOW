@@ -126,6 +126,58 @@ function head(title, action = "") {
   bindLogoFallbacks(app);
 }
 
+function readOrderItems(order) {
+  if (Array.isArray(order.items)) return order.items;
+  if (typeof order.items !== "string") return null;
+  try {
+    const items = JSON.parse(order.items);
+    return Array.isArray(items) ? items : null;
+  } catch {
+    return null;
+  }
+}
+
+function orderAmount(value, fallback = 0) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : fallback;
+}
+
+function renderOrderBreakdown(order) {
+  const items = readOrderItems(order);
+  const lines = (items || []).filter((item) => item && typeof item === "object").map((item) => {
+    const name = String(item.product_name || item.name || "Item");
+    const variant = String(item.variant_label || item.variant || "");
+    const quantity = orderAmount(item.qty || item.quantity, 0);
+    const unitPrice = orderAmount(item.unit_price || item.price, 0);
+    const rawLineTotal = item.line_total;
+    const lineTotal = rawLineTotal === null || rawLineTotal === undefined || rawLineTotal === ""
+      ? unitPrice * quantity
+      : orderAmount(rawLineTotal, unitPrice * quantity);
+    return {
+      name: `${name}${variant ? ` (${variant})` : ""}`,
+      quantity,
+      lineTotal
+    };
+  });
+  const itemSubtotal = lines.reduce((sum, item) => sum + item.lineTotal, 0);
+  const subtotal = orderAmount(order.subtotal_amount ?? order.subtotal, itemSubtotal);
+  const deliveryFee = orderAmount(order.delivery_fee ?? order.delivery_amount, 0);
+  const discount = orderAmount(order.discount_amount ?? order.voucher_discount, 0);
+  const finalTotal = orderAmount(order.total_amount ?? order.final_total, subtotal + deliveryFee - discount);
+
+  return `<section class="order-breakdown" aria-label="Ordered items and total">
+    <h3>Ordered Items</h3>
+    ${lines.length ? `<ul class="order-items-list">${lines.map((item) => `<li><span>${esc(item.name)} <b>× ${esc(item.quantity)}</b></span><strong>— ${formatINR(item.lineTotal)}</strong></li>`).join("")}</ul>` : `<p class="order-items-empty">Item details unavailable.</p>`}
+    <div class="order-total-lines">
+      <div><span>Subtotal</span><strong>${formatINR(subtotal)}</strong></div>
+      ${deliveryFee > 0 ? `<div><span>Delivery Fee</span><strong>${formatINR(deliveryFee)}</strong></div>` : ""}
+      ${discount > 0 ? `<div class="order-discount-line"><span>Voucher Discount</span><strong>− ${formatINR(discount)}</strong></div>` : ""}
+      <div class="order-final-line"><span>Final Total</span><strong>${formatINR(finalTotal)}</strong></div>
+    </div>
+  </section>`;
+}
+
 async function renderTab() {
   if (activeTab === "orders") await renderOrders();
   if (activeTab === "products") await renderProducts();
@@ -155,7 +207,8 @@ async function renderOrders(filter = "pending") {
     <article class="order-card" data-order="${esc(order.id)}">
       <header><strong>${esc(order.customer_name)}</strong><small>${esc(order.status)}</small></header>
       <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${esc(order.delivery_note)}</small></p>
-      <p><strong>${formatINR(order.total_amount)}</strong> · ${esc(order.payment_method)}</p>
+      <p><strong>${esc(order.payment_method)}</strong></p>
+      ${renderOrderBreakdown(order)}
       <div class="order-actions">
         ${filter === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
         ${filter === "confirmed" ? `<button class="btn btn-primary" data-deliver>Mark Delivered & Paid</button>` : ""}
@@ -177,7 +230,6 @@ async function renderOrders(filter = "pending") {
 }
 
 function printDeliverySlip(order) {
-  const items = Array.isArray(order.items) ? order.items : [];
   const storeUrl = `${location.origin}${location.pathname.replace("admin.html","")}index.html?shop=${encodeURIComponent(shop.slug)}`;
   const slip = document.createElement("div");
   slip.className = "print-slip";
@@ -185,8 +237,7 @@ function printDeliverySlip(order) {
     <div class="receipt-branding">${shopLogoMarkup("receipt-shop-logo")}<h2>${esc(shop.name)}</h2></div>
     <strong>Delivery Slip · ${esc(order.order_code)}</strong>
     <p><strong>Customer:</strong> ${esc(order.customer_name)}<br><strong>Phone:</strong> ${esc(order.customer_phone)}<br><strong>Address:</strong> ${esc(order.delivery_note)}</p>
-    ${items.map((item) => `<div class="receipt-line"><span style="display:inline-flex;align-items:center;gap:7px"><svg class="svg-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>${esc(item.name)} · ${esc(item.variant_label)} × ${esc(item.quantity)}</span><strong>${formatINR(item.price * item.quantity)}</strong></div>`).join("")}
-    <div class="receipt-line"><strong>Total</strong><strong>${formatINR(order.total_amount)}</strong></div>
+    ${renderOrderBreakdown(order)}
     ${order.payment_method === "COD" ? `<h3>COD Amount Due: ${formatINR(order.total_amount)}</h3>` : "<p>Paid via UPI</p>"}
     ${shop.upi_id ? `<div id="delivery-upi-qr" style="display:grid;place-items:center"></div>` : ""}
     <div id="delivery-order-qr" style="display:grid;place-items:center;margin-top:12px"></div>

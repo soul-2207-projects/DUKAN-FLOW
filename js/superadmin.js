@@ -12,6 +12,7 @@ const shopThemes = [
   ["eid-emerald", "Eid Emerald", "Emerald & gold"],
   ["midnight-canteen", "Midnight Canteen", "Night mode"]
 ];
+const duplicateOwnerEmailMessage = "This owner email is already assigned to another shop. Please use a different email.";
 
 async function init() {
   document.querySelector("#superadmin-logout").addEventListener("click", logout);
@@ -130,11 +131,18 @@ function openOnboard() {
   backdrop.querySelector("#onboard-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const ownerEmail = String(form.get("email")).trim().toLowerCase();
+    const { data: matchingShops, error: ownerEmailError } = await supabase.from("shops")
+      .select("id")
+      .ilike("owner_email", escapeLikePattern(ownerEmail))
+      .limit(1);
+    if (ownerEmailError) return toast(ownerEmailError.message, "error");
+    if (matchingShops?.length) return toast(duplicateOwnerEmailMessage, "error");
     let slug = slugify(form.get("name"));
     if (form.get("suffix")) slug += `-${crypto.randomUUID().slice(0,4).toLowerCase()}`;
     const end = new Date(); end.setDate(end.getDate() + 30);
     const { data: shop, error } = await supabase.from("shops").insert({
-      name: form.get("name"), slug, owner_email: form.get("email"),
+      name: form.get("name"), slug, owner_email: ownerEmail,
       shop_type: form.get("type"), whatsapp_number: form.get("whatsapp"),
       address: form.get("address"), subscription_status: "trial",
       subscription_ends_at: end.toISOString(), is_open: true
@@ -197,6 +205,7 @@ function openEditShop(shop) {
     <div class="sheet-head"><h3>Edit Shop</h3><button class="icon-btn" id="close-edit-shop" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <form id="edit-shop-form" class="form-grid">
       <label>Shop Name<input name="name" value="${esc(shop.name)}" required></label>
+      <label>Owner Email<input name="owner_email" type="email" value="${esc(shop.owner_email || "")}"></label>
       <label>UPI ID<input name="upi_id" value="${esc(shop.upi_id || "")}"></label>
       <label>WhatsApp Number<input name="whatsapp_number" value="${esc(shop.whatsapp_number || "")}" pattern="[0-9]{10,12}"></label>
       <label>Address<textarea name="address">${esc(shop.address || "")}</textarea></label>
@@ -235,8 +244,19 @@ function openEditShop(shop) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const values = new FormData(form);
+    const ownerEmail = String(values.get("owner_email") || "").trim().toLowerCase();
+    if (ownerEmail) {
+      const { data: matchingShops, error: ownerEmailError } = await supabase.from("shops")
+        .select("id")
+        .ilike("owner_email", escapeLikePattern(ownerEmail))
+        .neq("id", shop.id)
+        .limit(1);
+      if (ownerEmailError) return toast(ownerEmailError.message, "error");
+      if (matchingShops?.length) return toast(duplicateOwnerEmailMessage, "error");
+    }
     const payload = {
       name: values.get("name"),
+      owner_email: ownerEmail || null,
       upi_id: values.get("upi_id") || null,
       whatsapp_number: values.get("whatsapp_number") || null,
       address: values.get("address") || null,
@@ -282,6 +302,10 @@ function bindThemeChooser(form) {
       choice.setAttribute("aria-pressed", String(selected));
     });
   }));
+}
+
+function escapeLikePattern(value) {
+  return value.replace(/[\\%_]/g, "\\$&");
 }
 
 async function copyActivationPin(pin) {
