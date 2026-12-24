@@ -346,6 +346,17 @@ a{color:inherit}
 .poster-shop-logo{display:block;width:92px;height:92px;margin:0 auto 12px;border-radius:50%;object-fit:cover}
 .poster-shop-logo.logo-monogram{display:grid;place-items:center;font-size:24px}
 .counter-poster{text-align:center}
+.shop-link-card{margin-top:-2px}
+.shop-link-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.shop-link-heading strong{color:#0F172A;font-size:14px}
+.shop-link-heading p{margin:4px 0 0;color:#64748B;font-size:11px}
+.shop-link-heading>.svg-icon{width:20px;height:20px;flex:0 0 20px;color:var(--primary)}
+.shop-link-copy-row{display:flex;align-items:stretch;gap:8px}
+.shop-link-copy-row input{min-width:0;flex:1;height:42px;border:1px solid #E5E7EB;border-radius:9px;background:#F8FAFC;padding:0 10px;color:#334155;font-size:11px}
+.shop-link-copy-row .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;padding:8px 11px;font-size:11px;white-space:nowrap}
+.shop-link-copy-row .svg-icon,.shop-link-actions .svg-icon{width:16px;height:16px}
+.shop-link-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.shop-link-actions .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:8px 11px;font-size:11px}
 .super-shop-header{display:flex;align-items:center;gap:10px;margin-bottom:8px}
 .super-shop-header strong{flex:1;color:var(--ink)}
 .super-shop-logo{width:38px;height:38px;flex:0 0 38px;border-radius:50%;object-fit:cover}

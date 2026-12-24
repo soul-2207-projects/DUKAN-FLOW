@@ -657,8 +657,14 @@ async function renderVoucherList() {
 
 function renderProfile() {
   head("Counter QR & Profile");
+  const storeUrl = `${window.location.origin}/?shop=${shop.slug}`;
   app.insertAdjacentHTML("beforeend", `
     <div class="panel-card counter-poster" id="counter-poster">${shopLogoMarkup("poster-shop-logo")}<h2>${esc(shop.name)}</h2><p>Scan to order</p><div id="counter-qr" style="display:grid;place-items:center"></div></div>
+    <section class="panel-card shop-link-card">
+      <div class="shop-link-heading"><div><strong>Your Live Shop Link</strong><p>Share your storefront with customers.</p></div><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 007.1 0l3-3a5 5 0 00-7.1-7.1l-1.7 1.7M14 11a5 5 0 00-7.1 0l-3 3A5 5 0 0011 21l1.7-1.7"/></svg></div>
+      <div class="shop-link-copy-row"><input id="shop-live-link" type="url" value="${esc(storeUrl)}" readonly aria-label="Your live shop URL"><button class="btn btn-primary" id="copy-shop-link" type="button"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 00-2-2H5a2 2 0 00-2 2v9a2 2 0 002 2h3"/></svg>Copy Link</button></div>
+      <div class="shop-link-actions"><button class="btn btn-outline" id="open-shop-link" type="button"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h5"/></svg>Open Shop</button><button class="btn btn-outline" id="share-shop-link" type="button"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 01-9 8.4 9.1 9.1 0 01-4-.9L3 21l1.5-4.2a8.4 8.4 0 117.5-13.7 8.4 8.4 0 019 8.4z"/><path d="M8.5 9.2c.4 2.5 2 4.1 4.5 4.8"/></svg>Share on WhatsApp</button></div>
+    </section>
     <button class="btn btn-primary" id="print-qr">Print A5 Counter QR Poster</button>
     <button class="btn btn-outline" id="share-status">Share on WhatsApp Status</button>
     <form id="shop-profile" class="form-grid" style="margin-top:12px">
@@ -672,11 +678,16 @@ function renderProfile() {
       <button class="btn btn-primary" type="submit">Save Profile</button>
     </form>
     <div class="panel-card" id="blocked-list"><h3>Blocked Phones</h3></div>`);
-  const storeUrl = `${location.origin}${location.pathname.replace("admin.html","")}?shop=${encodeURIComponent(shop.slug)}`;
   new QRCode(document.querySelector("#counter-qr"), { text: storeUrl, width: 220, height: 220 });
   bindLogoFallbacks(app);
   document.querySelector("#print-qr").addEventListener("click", () => window.print());
   document.querySelector("#share-status").addEventListener("click", () => window.open(`https://wa.me/?text=${encodeURIComponent(storeUrl)}`, "_blank"));
+  document.querySelector("#copy-shop-link").addEventListener("click", () => copyShopLink(storeUrl));
+  document.querySelector("#open-shop-link").addEventListener("click", () => window.open(storeUrl, "_blank", "noopener,noreferrer"));
+  document.querySelector("#share-shop-link").addEventListener("click", () => {
+    const message = `Visit ${shop.name} and order directly from our shop: ${storeUrl}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+  });
   document.querySelector("#shop-logo-file").addEventListener("change", uploadShopLogo);
   document.querySelector("#remove-shop-logo").addEventListener("click", removeShopLogo);
   document.querySelector("#shop-profile").addEventListener("submit", async (event) => {
@@ -690,6 +701,27 @@ function renderProfile() {
   supabase.from("blocked_phones").select("phone").eq("shop_id", shop.id).then(({ data }) => {
     document.querySelector("#blocked-list").insertAdjacentHTML("beforeend", (data || []).map((row) => `<p>${esc(row.phone)}</p>`).join("") || "<p>None</p>");
   });
+}
+
+async function copyShopLink(url) {
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+  if (!copied) {
+    const input = document.querySelector("#shop-live-link");
+    input.focus();
+    input.select();
+    copied = document.execCommand("copy");
+    input.setSelectionRange(0, 0);
+  }
+  if (!copied) return toast("Could not copy the link. Please select and copy it manually.", "error");
+  toast("Shop link copied! Paste it in your WhatsApp Bio or Status.");
 }
 
 function shopLogoMarkup(className) {
