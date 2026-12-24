@@ -12,6 +12,10 @@ let variants = [];
 let cart = {};
 let category = "All";
 let searchQuery = "";
+let receiptHandoffPending = false;
+let receiptHandoffWentHidden = false;
+let receiptHandoffArmTimer;
+let receiptHandoffToastAt = 0;
 
 function getShopSlug() {
   const param = new URLSearchParams(location.search).get("shop");
@@ -324,6 +328,9 @@ async function placeOrder(event) {
 }
 
 function showReceipt(result) {
+  window.clearTimeout(receiptHandoffArmTimer);
+  receiptHandoffPending = false;
+  receiptHandoffWentHidden = false;
   const receipt = Array.isArray(result) ? result[0] : result;
   const rows = Object.values(cart);
   const progress = Math.min(100, Number(receipt.loyalty_progress || 0));
@@ -338,8 +345,8 @@ function showReceipt(result) {
       <small>Payment: ${esc(receipt.payment_method || "COD")}</small>
       <div class="milestone"><span style="width:${progress}%"></span></div>
       <small>Customer milestone progress</small>
-      ${shop.upi_id ? `<div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div><a class="btn btn-primary btn-wide" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${esc(upiLink)}">Pay via UPI</a>` : ""}
-      <a class="btn btn-outline btn-wide" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${esc(buildWhatsAppBill(shop.whatsapp_number, shop.name, receipt.order_code, rows.map((row) => ({ name: row.variant.product.name, quantity: row.quantity, price: row.variant.price })), receipt.total_amount))}" target="_blank" rel="noopener">Send Order on WhatsApp</a>
+      ${shop.upi_id ? `<div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div><a id="receipt-upi" class="btn btn-primary btn-wide" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${esc(upiLink)}">Pay via UPI</a>` : ""}
+      <a id="receipt-whatsapp" class="btn btn-outline btn-wide" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${esc(buildWhatsAppBill(shop.whatsapp_number, shop.name, receipt.order_code, rows.map((row) => ({ name: row.variant.product.name, quantity: row.quantity, price: row.variant.price })), receipt.total_amount))}" target="_blank" rel="noopener">Send Order on WhatsApp</a>
       <button class="btn btn-outline btn-wide" id="print-bill" style="margin-top:8px">Download / Print Bill</button>
     </div>`);
   document.querySelectorAll(".receipt-shop-logo[src]").forEach((image) => image.addEventListener("error", () => {
@@ -350,10 +357,54 @@ function showReceipt(result) {
   }, { once: true }));
   if (shop.upi_id && window.QRCode) new QRCode(document.querySelector("#receipt-qr"), { text: upiLink, width: 160, height: 160 });
   document.querySelector("#print-bill")?.addEventListener("click", () => window.print());
+  document.querySelector("#receipt-whatsapp")?.addEventListener("click", handleReceiptHandoff);
+  document.querySelector("#receipt-upi")?.addEventListener("click", handleReceiptHandoff);
+  resetStorefrontAfterOrder();
+}
+
+function resetStorefrontAfterOrder() {
   cart = {};
-  const visibleVariants = searchQuery ? searchVariants(searchQuery) : getVisibleVariants();
-  document.querySelector("#product-grid").innerHTML = renderProducts(visibleVariants);
+  const productGrid = document.querySelector("#product-grid");
+  if (productGrid) {
+    const visibleVariants = searchQuery ? searchVariants(searchQuery) : getVisibleVariants();
+    productGrid.innerHTML = renderProducts(visibleVariants);
+  }
   renderCartBar();
+}
+
+function closeReceiptModal() {
+  const backdrop = document.querySelector(".bottom-sheet-backdrop");
+  if (backdrop?.querySelector(".receipt")) closeSheet();
+}
+
+function handleReceiptHandoff() {
+  receiptHandoffPending = true;
+  receiptHandoffWentHidden = false;
+  receiptHandoffToastAt = Date.now();
+  window.clearTimeout(receiptHandoffArmTimer);
+  receiptHandoffArmTimer = window.setTimeout(() => {
+    if (!receiptHandoffWentHidden) receiptHandoffPending = false;
+  }, 10000);
+  closeReceiptModal();
+  resetStorefrontAfterOrder();
+  toast("Order sent! Thank you for ordering.");
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!receiptHandoffPending) return;
+  if (document.visibilityState === "hidden") {
+    receiptHandoffWentHidden = true;
+    window.clearTimeout(receiptHandoffArmTimer);
+    return;
+  }
+  if (!receiptHandoffWentHidden) return;
+  receiptHandoffPending = false;
+  receiptHandoffWentHidden = false;
+  closeReceiptModal();
+  resetStorefrontAfterOrder();
+  if (Date.now() - receiptHandoffToastAt >= 3000) {
+    toast("Order sent! Thank you for ordering.");
+  }
 }
 
 document.addEventListener("click", (event) => {
