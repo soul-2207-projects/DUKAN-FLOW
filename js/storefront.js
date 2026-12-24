@@ -11,6 +11,7 @@ let products = [];
 let variants = [];
 let cart = {};
 let category = "All";
+let searchQuery = "";
 
 function getShopSlug() {
   const param = new URLSearchParams(location.search).get("shop");
@@ -86,6 +87,10 @@ function renderStore() {
       <div class="brand-copy"><strong>${esc(shop.name)}</strong>
       <div class="shop-status-row"><span class="status-badge storefront-open"><i class="status-dot ${shop.is_open ? "open" : ""}"></i>${shop.is_open ? "Open" : "Closed"}</span><span class="delivery-pill">15–20 mins · Direct Order</span></div>
       <small><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1116 0z"/><circle cx="12" cy="10" r="2.5"/></svg>${esc(shop.address || shop.shop_type || "Local Store")}</small></div></div>
+      <button class="header-cart" id="header-cart" type="button" aria-label="Open cart">
+        <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 11.2a2 2 0 002 1.6h8.7a2 2 0 001.9-1.4L22 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
+        <span>Cart</span><b id="header-cart-count" class="header-cart-count">0</b>
+      </button>
     </div></header>
     <div class="search-wrap"><div class="search-inner">
       <span class="search-icon" aria-hidden="true"><svg class="svg-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg></span>
@@ -98,10 +103,11 @@ function renderStore() {
       <div class="section-title"><h2>${category === "All" ? "Popular products" : esc(category)}</h2></div>
       <div id="product-grid" class="product-grid">${renderProducts()}</div>
     </main>
-    <div id="cart-bar"></div>`;
+    `;
 
   document.querySelectorAll("[data-category]").forEach((button) => button.addEventListener("click", () => {
     category = button.dataset.category;
+    searchQuery = "";
     renderStore();
   }));
   document.querySelector("#search-input").addEventListener("input", onSearch);
@@ -112,6 +118,35 @@ function renderStore() {
     image.replaceWith(fallback);
   }, { once: true }));
   renderCartBar();
+}
+
+function categoryPlaceholder(product) {
+  const text = [product.name, product.category, product.subcategory, product.search_tags].join(" ").toLowerCase();
+  let type = "grocery";
+  if (/noodle|maggi|ramen|pasta/.test(text)) type = "noodles";
+  else if (/beverage|drink|juice|tea|coffee|water|soda|cola/.test(text)) type = "beverages";
+  else if (/sandwich|toast|burger|wrap/.test(text)) type = "sandwiches";
+  else if (/soap|detergent|washing|cleaner|surf|rin|tide/.test(text)) type = "cleaning";
+  else if (/dairy|milk|curd|yogurt|paneer|cheese|butter|ghee/.test(text)) type = "dairy";
+  else if (/bakery|bread|cake|bun|pastry|muffin/.test(text)) type = "bakery";
+  else if (/snack|chips|namkeen|biscuit|cookie|chocolate|wafer/.test(text)) type = "snacks";
+
+  const visuals = {
+    noodles: `<path class="visual-line" d="M13 26c2-8 4 8 7 0s5 8 8 0 5 8 8 0 5 8 8 0"/><path class="visual-fill" d="M10 34h44l-5 16a6 6 0 01-6 4H21a6 6 0 01-6-4z"/><path class="visual-line" d="M8 34h48"/>`,
+    beverages: `<path class="visual-fill" d="M25 10h14v7l4 5v27a5 5 0 01-5 5H24a5 5 0 01-5-5V22l6-5z"/><path class="visual-line" d="M25 17h14M22 31h20M29 10h6"/>`,
+    sandwiches: `<path class="visual-fill" d="M10 43l21-27 23 27z"/><path class="visual-line" d="M10 43h44M15 37h34"/><path class="visual-fill" d="M18 36h5v3h-5zM34 34h5v3h-5zM28 29h5v3h-5z"/>`,
+    snacks: `<path class="visual-fill" d="M16 13h32l-3 39H19z"/><path class="visual-line" d="M16 13l5 7h22l5-7M20 44h24"/><circle class="visual-fill" cx="32" cy="32" r="7"/>`,
+    cleaning: `<path class="visual-fill" d="M24 17h16v7l5 5v20a5 5 0 01-5 5H24a5 5 0 01-5-5V29l5-5z"/><path class="visual-line" d="M24 17h16M24 37h16M29 10h6v7"/>`,
+    dairy: `<path class="visual-fill" d="M24 12h16l5 8v31a4 4 0 01-4 4H23a4 4 0 01-4-4V20z"/><path class="visual-line" d="M24 12l-5 8h26l-5-8M19 30h26M28 38h8"/>`,
+    bakery: `<path class="visual-fill" d="M12 31a20 20 0 0140 0v19a4 4 0 01-4 4H16a4 4 0 01-4-4z"/><path class="visual-line" d="M23 22l4 7M32 19v9M41 22l-4 7M12 39h40"/>`,
+    grocery: `<path class="visual-fill" d="M15 25h34l-3 27H18z"/><path class="visual-line" d="M23 25l4-11M41 25l-4-11"/><circle class="visual-fill" cx="26" cy="36" r="5"/><circle class="visual-fill" cx="39" cy="39" r="5"/>`
+  };
+  const themes = {
+    noodles: "Noodles", beverages: "Beverages", sandwiches: "Sandwiches",
+    cleaning: "Soaps and detergents", dairy: "Dairy", bakery: "Bakery",
+    snacks: "Snacks", grocery: "Grocery"
+  };
+  return `<svg class="category-fallback category-${type}" viewBox="0 0 64 64" role="img" aria-label="${themes[type]} illustration"><circle class="visual-bg" cx="32" cy="32" r="29"/><g class="visual-art">${visuals[type]}</g></svg>`;
 }
 
 function renderProducts(list = getVisibleVariants()) {
@@ -127,11 +162,7 @@ function renderProducts(list = getVisibleVariants()) {
       ${low ? `<span class="badge stock-badge">Only ${esc(variant.stock_qty)} left</span>` : ""}
       <div class="product-image">${product.image_url
         ? `<img src="${esc(product.image_url)}" alt="${esc(product.name)}">`
-        : `<svg class="category-fallback" viewBox="0 0 64 64" aria-label="Product placeholder">
-            <rect x="10" y="20" width="44" height="34" rx="5"/>
-            <path d="M18 20l6-10h16l6 10M24 20v34M40 20v34"/>
-            <path d="M29 31h6v6h-6z"/>
-          </svg>`}</div>
+        : categoryPlaceholder(product)}</div>
       <div class="product-body">
         <div class="product-name">${esc(product.name)}${!variant.in_stock ? ` <span class="badge out-badge">Out of Stock</span>` : ""}</div>
         <div class="product-price">${formatINR(variant.price)}</div>
@@ -149,18 +180,14 @@ function renderProducts(list = getVisibleVariants()) {
 
 function onSearch(event) {
   const query = event.target.value.trim();
+  searchQuery = query;
   const results = document.querySelector("#search-results");
   if (!query) {
     results.classList.remove("show");
     document.querySelector("#product-grid").innerHTML = renderProducts();
     return;
   }
-  const terms = expandSearchTerm(query).toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = variants.filter((variant) => {
-    const text = [variant.product.name, variant.product.category, variant.product.subcategory, variant.product.search_tags]
-      .join(" ").toLower().toLowerCase();
-    return terms.some((term) => text.includes(term));
-  });
+  const matches = searchVariants(query);
   results.innerHTML = matches.slice(0, 8).map((variant) =>
     `<button class="search-result" data-result="${esc(variant.id)}"><strong>${esc(variant.product.name)}</strong><br><small>${esc(variant.label)} · ${formatINR(variant.price)}</small></button>`
   ).join("") || `<div class="search-result">No matching products</div>`;
@@ -172,14 +199,13 @@ function onSearch(event) {
   }));
 }
 
-function bindDynamicActions(root = document) {
-  root.querySelectorAll("[data-add],[data-plus]").forEach((button) => button.addEventListener("click", () => changeQuantity(button.dataset.add || button.dataset.plus, 1)));
-  root.querySelectorAll("[data-minus]").forEach((button) => button.addEventListener("click", () => changeQuantity(button.dataset.minus, -1)));
-  root.querySelectorAll("[data-variant]").forEach((button) => button.addEventListener("click", () => openVariantSheet(button.dataset.variant)));
-  root.querySelectorAll("[data-jump]").forEach((button) => button.addEventListener("click", () => {
-    const target = document.querySelector(`[id="product-${CSS.escape(button.dataset.jump)}"]`);
-    target?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }));
+function searchVariants(query) {
+  const terms = expandSearchTerm(query).toLowerCase().split(/\s+/).filter(Boolean);
+  return variants.filter((variant) => {
+    const text = [variant.product.name, variant.product.category, variant.product.subcategory, variant.product.search_tags]
+      .join(" ").toLowerCase();
+    return terms.some((term) => text.includes(term));
+  });
 }
 
 function changeQuantity(id, delta) {
@@ -189,8 +215,8 @@ function changeQuantity(id, delta) {
   const quantity = Math.max(0, (cart[id]?.quantity || 0) + delta);
   if (quantity) cart[id] = { variant, quantity };
   else delete cart[id];
-  document.querySelector("#product-grid").innerHTML = renderProducts();
-  bindDynamicActions(document.querySelector("#product-grid"));
+  const visibleVariants = searchQuery ? searchVariants(searchQuery) : getVisibleVariants();
+  document.querySelector("#product-grid").innerHTML = renderProducts(visibleVariants);
   renderCartBar();
 }
 
@@ -198,8 +224,13 @@ function renderCartBar() {
   const count = Object.values(cart).reduce((sum, row) => sum + row.quantity, 0);
   const total = Object.values(cart).reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0);
   const bar = document.querySelector("#cart-bar");
-  bar.innerHTML = count ? `<button class="cart-bar" id="open-cart"><span><strong>${count} item${count === 1 ? "" : "s"}</strong><span>${formatINR(total)}</span></span><b>View Cart →</b></button>` : "";
-  bar.querySelector("#open-cart")?.addEventListener("click", openCheckout);
+  const countBadge = document.querySelector("#header-cart-count");
+  const headerCart = document.querySelector("#header-cart");
+  if (countBadge) countBadge.textContent = String(count);
+  if (headerCart) headerCart.setAttribute("aria-label", `Open cart, ${count} item${count === 1 ? "" : "s"}`);
+  bar.innerHTML = count
+    ? `<button class="cart-bar" id="open-cart" type="button"><span class="cart-summary">${count} item${count === 1 ? "" : "s"} • ${formatINR(total)}</span><span class="cart-cta">View Cart →</span></button>`
+    : "";
 }
 
 function openVariantSheet(id) {
@@ -211,10 +242,6 @@ function openVariantSheet(id) {
       <button class="cart-row variant-option" data-pick="${esc(item.id)}" style="width:100%;border:0;background:none;text-align:left">
         <strong>${esc(item.label)}</strong><span>${formatINR(item.price)}</span>
       </button>`).join("")}`);
-  document.querySelectorAll("[data-pick]").forEach((button) => button.addEventListener("click", () => {
-    changeQuantity(button.dataset.pick, 1);
-    closeSheet();
-  }));
 }
 
 function openSheet(content) {
@@ -227,7 +254,7 @@ function openSheet(content) {
   backdrop.innerHTML = `<section class="bottom-sheet"><div class="sheet-grip"></div>${content}</section>`;
   backdrop.style.display = "flex";
   backdrop.querySelectorAll(".sheet-close").forEach((button) => button.addEventListener("click", closeSheet));
-  backdrop.addEventListener("click", (event) => { if (event.target === backdrop) closeSheet(); }, { once: true });
+  backdrop.onclick = (event) => { if (event.target === backdrop) closeSheet(); };
 }
 
 function closeSheet() {
@@ -236,25 +263,41 @@ function closeSheet() {
 }
 
 function openCheckout() {
-  const customer = customerFill();
+  openCheckoutWithValues(customerFill());
+}
+
+function openCheckoutWithValues(customer) {
   const rows = Object.values(cart);
   const subtotal = rows.reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0);
   openSheet(`
     <div class="sheet-head"><h3>Checkout</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    ${rows.map((row) => `<div class="cart-row"><div><strong>${esc(row.variant.product.name)}</strong><small>${esc(row.variant.label)} × ${row.quantity}</small></div><strong>${formatINR(row.quantity * row.variant.price)}</strong></div>`).join("")}
+    ${rows.length ? rows.map((row) => `<div class="cart-row checkout-cart-row"><div><strong>${esc(row.variant.product.name)}</strong><small>${esc(row.variant.label)} · ${formatINR(row.variant.price)}</small></div><div class="checkout-cart-controls"><button type="button" data-cart-minus="${esc(row.variant.id)}" aria-label="Remove one">−</button><span>${row.quantity}</span><button type="button" data-cart-plus="${esc(row.variant.id)}" aria-label="Add one">+</button></div><strong>${formatINR(row.quantity * row.variant.price)}</strong></div>`).join("") : `<p class="empty-cart-message">Your cart is empty. Add an item to continue.</p>`}
     <form id="checkout-form" class="checkout-form">
       <label>Name<input name="name" value="${esc(customer.name || "")}" required></label>
       <label>Phone (10 digits)<input name="phone" value="${esc(customer.phone || "")}" pattern="[0-9]{10}" maxlength="10" required></label>
       <label>Delivery Address / Hostel & Room<textarea name="address" required>${esc(customer.address || "")}</textarea></label>
-      <label>Voucher Code<input name="voucher" placeholder="Optional"></label>
+      <label>Voucher Code<input name="voucher" value="${esc(customer.voucher || "")}" placeholder="Optional"></label>
       <div class="payment-options">
-        <label class="payment-option"><input type="radio" name="payment" value="COD" checked> Cash on Delivery</label>
-        <label class="payment-option"><input type="radio" name="payment" value="UPI"> Pay Now via UPI</label>
+        <label class="payment-option"><input type="radio" name="payment" value="COD" ${customer.payment === "UPI" ? "" : "checked"}> Cash on Delivery (COD)</label>
+        <label class="payment-option"><input type="radio" name="payment" value="UPI" ${customer.payment === "UPI" ? "checked" : ""}> Pay via UPI</label>
       </div>
       <div class="receipt-line"><strong>Payable</strong><strong id="payable">${formatINR(subtotal)}</strong></div>
-      <button class="btn btn-primary btn-wide" type="submit">Place Order</button>
+      <button class="btn btn-primary btn-wide" type="submit" ${rows.length ? "" : "disabled"}>Place Order</button>
     </form>`);
   document.querySelector("#checkout-form").addEventListener("submit", placeOrder);
+}
+
+function currentCheckoutValues() {
+  const form = document.querySelector("#checkout-form");
+  if (!form) return customerFill();
+  const values = new FormData(form);
+  return {
+    name: values.get("name"),
+    phone: values.get("phone"),
+    address: values.get("address"),
+    voucher: values.get("voucher"),
+    payment: values.get("payment")
+  };
 }
 
 async function placeOrder(event) {
@@ -312,11 +355,42 @@ function showReceipt(result) {
 }
 
 document.addEventListener("click", (event) => {
-  const addTarget = event.target.closest("[data-add],[data-plus],[data-minus],[data-variant]");
-  if (addTarget) bindDynamicActions(addTarget);
+  const button = event.target.closest("#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump],[data-pick]");
+  if (!button) return;
+  if (button.id === "header-cart" || button.id === "open-cart") {
+    openCheckout();
+    return;
+  }
+  if (button.hasAttribute("data-cart-plus") || button.hasAttribute("data-cart-minus")) {
+    const values = currentCheckoutValues();
+    const variantId = button.dataset.cartPlus || button.dataset.cartMinus;
+    changeQuantity(variantId, button.hasAttribute("data-cart-plus") ? 1 : -1);
+    openCheckoutWithValues(values);
+    return;
+  }
+  if (button.hasAttribute("data-add") || button.hasAttribute("data-plus")) {
+    changeQuantity(button.dataset.add || button.dataset.plus, 1);
+    return;
+  }
+  if (button.hasAttribute("data-minus")) {
+    changeQuantity(button.dataset.minus, -1);
+    return;
+  }
+  if (button.hasAttribute("data-variant")) {
+    openVariantSheet(button.dataset.variant);
+    return;
+  }
+  if (button.hasAttribute("data-jump")) {
+    const target = document.querySelector(`[id="product-${CSS.escape(button.dataset.jump)}"]`);
+    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  if (button.hasAttribute("data-pick")) {
+    changeQuantity(button.dataset.pick, 1);
+    closeSheet();
+  }
 });
 
-bindDynamicActions(document);
 let deferredPrompt;
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
