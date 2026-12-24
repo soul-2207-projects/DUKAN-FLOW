@@ -57,10 +57,24 @@ async function init() {
   ({ data: ownedShops, error } = await ownerQuery.order("created_at", { ascending: false }));
   ownedShops = ownedShops || [];
   const requestedShopId = new URLSearchParams(location.search).get("shop");
-  const shopRow = ownedShops.find((item) => item.id === requestedShopId) || ownedShops[0] || null;
+  const shopRow = ownedShops.find((item) => item.id === requestedShopId) ||
+    ownedShops.find((item) => ["active", "trial"].includes(item.subscription_status)) ||
+    ownedShops[0] || null;
   if (error || !shopRow) {
     if (error) toast(error.message, "error");
     app.innerHTML = `<div class="empty-state"><h2>No shop linked</h2><p>Complete shop activation or contact the DukanFlow administrator.</p></div>`;
+    return;
+  }
+  if (shopRow.subscription_status === "paused") {
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) {
+      console.error("Could not clear the paused shop session.", signOutError);
+      toast(signOutError.message, "error");
+    }
+    user = null;
+    shop = null;
+    ownedShops = [];
+    window.location.replace("login.html?reason=paused");
     return;
   }
   shop = shopRow;

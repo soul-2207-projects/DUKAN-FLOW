@@ -19,6 +19,7 @@ const activationAccountMessage = document.querySelector("#activation-account-mes
 const authFooter = document.querySelector("#auth-footer");
 let recoveryMode = hasRecoveryMarker();
 let verifiedActivation = null;
+const pausedAccountMessage = "Your shop account is currently paused. Please renew your subscription to reactivate access.";
 
 function showAuthView(view) {
   loginView.hidden = view !== "login";
@@ -27,6 +28,13 @@ function showAuthView(view) {
   activationView.hidden = view !== "activation";
   authFooter.hidden = view !== "login";
   authMessage.textContent = "";
+  authMessage.classList.remove("error-box");
+}
+
+function showPausedAccountMessage() {
+  showAuthView("login");
+  authMessage.classList.add("error-box");
+  authMessage.textContent = pausedAccountMessage;
 }
 
 function hasRecoveryMarker() {
@@ -95,7 +103,25 @@ async function redirectForUser(user) {
   const { data: profile, error } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
   if (error) throw error;
   if (!profile) throw new Error("Your partner profile is not available yet. Please contact support.");
+  if (profile.role === "shopkeeper") {
+    let shopQuery = supabase.from("shops").select("subscription_status");
+    shopQuery = user.email
+      ? shopQuery.or(`owner_id.eq.${user.id},owner_email.ilike.${escapeLikePattern(user.email)}`)
+      : shopQuery.eq("owner_id", user.id);
+    const { data: shops, error: shopError } = await shopQuery;
+    if (shopError) throw shopError;
+    if (!(shops || []).some((shop) => ["active", "trial"].includes(shop.subscription_status))) {
+      const { error: signOutError } = await supabase.auth.signOut();
+      showPausedAccountMessage();
+      if (signOutError) toast(signOutError.message, "error");
+      return;
+    }
+  }
   location.href = profile?.role === "super_admin" ? "superadmin.html" : "admin.html";
+}
+
+function escapeLikePattern(value) {
+  return value.replace(/[\\%_]/g, "\\$&");
 }
 
 loginForm.addEventListener("submit", async (event) => {
@@ -104,6 +130,7 @@ loginForm.addEventListener("submit", async (event) => {
   button.disabled = true;
   button.textContent = "Signing in…";
   authMessage.textContent = "";
+  authMessage.classList.remove("error-box");
   try {
     const form = new FormData(loginForm);
     const { data, error } = await supabase.auth.signInWithPassword({
@@ -278,7 +305,7 @@ recoveryForm.addEventListener("submit", async (event) => {
 });
 
 supabase.auth.getSession().then(async ({ data }) => {
-  if (data.session && !recoveryMode) {
+  if (data.session && !recoveryMode && new URLSearchParams(location.search).get("reason") !== "paused") {
     try {
       await redirectForUser(data.session.user);
     } catch (error) {
@@ -291,3 +318,6 @@ supabase.auth.getSession().then(async ({ data }) => {
 
 if (recoveryMode) showRecoveryView();
 else showAuthView("login");
+if (!recoveryMode && new URLSearchParams(location.search).get("reason") === "paused") {
+  showPausedAccountMessage();
+}
