@@ -333,7 +333,8 @@ begin
   ) returning * into v_order;
 
   select coalesce(sum(total_amount),0), count(*) into v_loyalty_spend, v_loyalty_orders
-  from public.orders where shop_id = p_shop_id and customer_phone = p_customer_phone;
+  from public.orders
+  where shop_id = p_shop_id and customer_phone = p_customer_phone and status = 'completed';
   update public.orders set loyalty_progress =
     least(100, round((v_loyalty_spend / nullif(greatest(v_loyalty_spend,500),0)) * 100)::int)
   where id = v_order.id;

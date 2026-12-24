@@ -75,8 +75,16 @@ export function saveCustomerFill(value) {
   localStorage.setItem("dukanflow_customer", JSON.stringify(value));
 }
 
+export function normalizeIndianWhatsAppPhone(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) return digits;
+  if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`;
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+}
+
 export function buildWhatsAppBill(phone, shopName, orderCode, items, total) {
-  const cleanPhone = String(phone || "").replace(/\D/g, "").replace(/^91/, "");
+  const normalizedPhone = normalizeIndianWhatsAppPhone(phone);
   const message = [
     `*${shopName}*`,
     `Order: ${orderCode}`,
@@ -85,7 +93,7 @@ export function buildWhatsAppBill(phone, shopName, orderCode, items, total) {
     "",
     `*Total: ${formatINR(total)}*`
   ].join("\n");
-  return `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(message)}`;
+  return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
 }
 
 export function buildUpiLink(upiId, name, amount, orderCode) {

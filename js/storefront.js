@@ -351,6 +351,8 @@ function showReceipt(result) {
   if (shop.upi_id && window.QRCode) new QRCode(document.querySelector("#receipt-qr"), { text: upiLink, width: 160, height: 160 });
   document.querySelector("#print-bill")?.addEventListener("click", () => window.print());
   cart = {};
+  const visibleVariants = searchQuery ? searchVariants(searchQuery) : getVisibleVariants();
+  document.querySelector("#product-grid").innerHTML = renderProducts(visibleVariants);
   renderCartBar();
 }
 
