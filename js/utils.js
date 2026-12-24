@@ -66,6 +66,56 @@ export async function compressImage(file, maxBytes = 150 * 1024) {
   return blob || file;
 }
 
+export async function uploadProductImage(file, shopId, supabase) {
+  if (!file) throw new Error("No image file selected.");
+  if (!shopId) throw new Error("Missing shop ID for image upload.");
+  if (!supabase) throw new Error("Missing Supabase client.");
+
+  const bitmap = await createImageBitmap(file);
+  let blob;
+  try {
+    if (!bitmap.width || !bitmap.height) {
+      throw new Error("This photo has invalid dimensions.");
+    }
+    const maxSide = 600;
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Unable to prepare this photo for upload.");
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+    const toJpeg = (quality) => new Promise((resolve, reject) => {
+      canvas.toBlob((result) => {
+        if (result) resolve(result);
+        else reject(new Error("Unable to compress this photo."));
+      }, "image/jpeg", quality);
+    });
+    const maxBytes = 100 * 1024;
+    let quality = 0.8;
+    do {
+      blob = await toJpeg(quality);
+      quality -= 0.08;
+    } while (blob.size > maxBytes && quality >= 0.4);
+
+    if (blob.size > maxBytes) {
+      throw new Error("This photo could not be compressed below 100 KB. Try a smaller image.");
+    }
+  } finally {
+    if (typeof bitmap.close === "function") bitmap.close();
+  }
+
+  const random = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2, 14);
+  const path = `${shopId}/products/${Date.now()}_${random}.jpg`;
+  const { error: uploadError } = await supabase.storage
+    .from("product-images")
+    .upload(path, blob, { contentType: "image/jpeg", upsert: false });
+  if (uploadError) throw new Error(uploadError.message);
+
+  return supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl;
+}
+
 export function customerFill() {
   try { return JSON.parse(localStorage.getItem("dukanflow_customer") || "{}"); }
   catch { return {}; }

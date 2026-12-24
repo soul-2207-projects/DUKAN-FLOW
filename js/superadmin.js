@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
-import { esc, formatINR, slugify, toast, compressImage, shopMonogram } from "./utils.js";
+import { esc, formatINR, slugify, toast, compressImage, uploadProductImage, shopMonogram } from "./utils.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#superadmin-app");
@@ -59,7 +59,7 @@ async function render() {
         <button class="btn ${shop.subscription_status === "paused" ? "btn-success-outline" : ["active", "trial"].includes(shop.subscription_status) ? "btn-danger-outline" : "btn-outline"}" data-pause ${["active", "trial", "paused"].includes(shop.subscription_status) ? "" : "disabled"}>${shop.subscription_status === "paused" ? "Activate Shop" : ["active", "trial"].includes(shop.subscription_status) ? "Deactivate Shop" : "Expired"}</button>
         <button class="btn btn-outline" data-extend>Extend +30 Days</button>
         <a class="btn btn-outline" style="text-align:center;text-decoration:none" href="index.html?shop=${encodeURIComponent(shop.slug)}" target="_blank">Open Storefront</a>
-        <button class="btn btn-primary" type="button" data-shop-tools>Upload CSV / Scan Bill</button>
+        <button class="btn btn-primary" type="button" data-shop-tools>Manage Stock</button>
       </div>
     </article>`).join("") || `<div class="empty-state">No shops onboarded</div>`;
   document.querySelectorAll("[data-shop]").forEach((card) => {
@@ -94,12 +94,13 @@ function openShopTools(shop) {
   backdrop.className = "bottom-sheet-backdrop";
   backdrop.innerHTML = `<section class="bottom-sheet super-shop-tools" role="dialog" aria-modal="true" aria-labelledby="shop-tools-title">
     <div class="sheet-grip"></div>
-    <div class="sheet-head"><h3 id="shop-tools-title">${esc(shop.name)} · Shop Tools</h3><button class="icon-btn" id="close-shop-tools" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="sheet-head"><h3 id="shop-tools-title">${esc(shop.name)} · Manage Stock</h3><button class="icon-btn" id="close-shop-tools" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="super-tools-options">
       <section class="panel-card super-tool-option">
         <div><strong>Upload CSV File</strong><p>Product, Category, Subcategory, Tags, Variant, Price, Stock, ImageURL</p></div>
         <label class="btn btn-outline super-tool-upload">Choose CSV File<input id="shop-tools-csv" type="file" accept=".csv,text/csv"></label>
         <p id="shop-tools-csv-status" class="super-tool-status" role="status" aria-live="polite"></p>
+        <div id="shop-tools-csv-review"></div>
       </section>
       <section class="panel-card super-tool-option">
         <div><strong>AI Bill Scanner</strong><p>Capture or upload a stock bill, review the extracted items, then confirm.</p></div>
@@ -108,6 +109,13 @@ function openShopTools(shop) {
         <div id="shop-tools-ai-review"></div>
       </section>
     </div>
+    <section class="panel-card super-tool-photos">
+      <div class="super-tool-photos-head">
+        <div><strong>Existing Products · Quick Photo Upload</strong><p>Attach or replace real product photos in 1 click.</p></div>
+        <span id="shop-tools-photos-count" class="live-stock-count">Loading…</span>
+      </div>
+      <div id="shop-tools-products-photos" class="super-products-photo-list"><div class="skeleton" style="height:80px"></div></div>
+    </section>
   </section>`;
   document.body.appendChild(backdrop);
   backdrop.querySelector("#close-shop-tools").addEventListener("click", () => backdrop.remove());
@@ -126,6 +134,86 @@ function openShopTools(shop) {
     if (file) await scanShopBill(file, shop, backdrop);
     input.value = "";
   });
+  loadShopProductPhotos(shop, backdrop);
+}
+
+function superPhotoThumbMarkup(imageUrl, name) {
+  return imageUrl
+    ? `<img src="${esc(imageUrl)}" alt="${esc(name || "Product")}" loading="lazy">`
+    : `<span class="super-photo-empty" aria-hidden="true">No photo</span>`;
+}
+
+async function loadShopProductPhotos(shop, modal) {
+  const listEl = modal.querySelector("#shop-tools-products-photos");
+  const countEl = modal.querySelector("#shop-tools-photos-count");
+  if (!listEl) return;
+  const { data: products, error } = await supabase
+    .from("products")
+    .select("id,name,category,image_url")
+    .eq("shop_id", shop.id)
+    .order("created_at", { ascending: false });
+  if (error) {
+    if (countEl) countEl.textContent = "Error";
+    listEl.innerHTML = `<p class="super-tool-status error">${esc(error.message)}</p>`;
+    return;
+  }
+  const rows = products || [];
+  if (countEl) countEl.textContent = `${rows.length} product${rows.length === 1 ? "" : "s"}`;
+  if (!rows.length) {
+    listEl.innerHTML = `<p class="muted-note" style="margin:0">No products in this shop yet. Import via CSV or AI Bill Scanner above.</p>`;
+    return;
+  }
+  listEl.innerHTML = rows.map((product) => `
+    <div class="super-photo-row" data-photo-row="${esc(product.id)}">
+      <div class="super-photo-thumb">${superPhotoThumbMarkup(product.image_url, product.name)}</div>
+      <div class="super-photo-meta">
+        <strong>${esc(product.name)}</strong>
+        <small>${esc(product.category || "Uncategorized")}</small>
+      </div>
+      <label class="btn btn-outline super-photo-btn">
+        <span>${product.image_url ? "Change Photo" : "Upload Photo"}</span>
+        <input type="file" accept="image/*" data-existing-photo="${esc(product.id)}" hidden>
+      </label>
+    </div>`).join("");
+  bindSuperPhotoFallbacks(listEl);
+
+  listEl.querySelectorAll("[data-existing-photo]").forEach((input) => input.addEventListener("change", async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    const product = rows.find((item) => item.id === input.dataset.existingPhoto);
+    if (!product) return;
+    const rowEl = input.closest("[data-photo-row]");
+    const thumbEl = rowEl?.querySelector(".super-photo-thumb");
+    const btnText = input.closest(".super-photo-btn")?.querySelector("span");
+    if (btnText) btnText.textContent = "Uploading…";
+    input.disabled = true;
+    try {
+      const publicUrl = await uploadProductImage(file, shop.id, supabase);
+      const { error: updateError } = await supabase
+        .from("products")
+        .update({ image_url: publicUrl })
+        .eq("id", product.id)
+        .eq("shop_id", shop.id);
+      if (updateError) throw new Error(updateError.message);
+      product.image_url = publicUrl;
+      if (thumbEl) thumbEl.innerHTML = superPhotoThumbMarkup(publicUrl, product.name);
+      if (thumbEl) bindSuperPhotoFallbacks(thumbEl);
+      if (btnText) btnText.textContent = "Change Photo";
+      toast(`Photo updated for ${product.name}`);
+    } catch (uploadError) {
+      toast(uploadError instanceof Error ? uploadError.message : "Photo upload failed", "error");
+      if (btnText) btnText.textContent = product.image_url ? "Change Photo" : "Upload Photo";
+    } finally {
+      input.disabled = false;
+      input.value = "";
+    }
+  }));
+}
+
+function bindSuperPhotoFallbacks(root) {
+  root.querySelectorAll(".super-photo-thumb img").forEach((image) => image.addEventListener("error", () => {
+    image.parentElement.innerHTML = superPhotoThumbMarkup("", image.alt);
+  }, { once: true }));
 }
 
 async function importShopCsv(file, shop, modal) {

@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
-import { esc, formatINR, compressImage, toast, buildWhatsAppBill, buildUpiLink, shopMonogram } from "./utils.js";
+import { esc, formatINR, compressImage, uploadProductImage, toast, buildWhatsAppBill, buildUpiLink, shopMonogram } from "./utils.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#admin-app");
@@ -285,8 +285,14 @@ async function renderProducts() {
   if (error) return toast(error.message, "error");
   const list = document.querySelector("#product-list");
   list.innerHTML = products?.length ? `<div class="admin-product-grid">${products.map((product) => `
-    <article class="admin-product-card">
-      <div class="admin-product-thumb">${productThumbnailMarkup(product)}</div>
+    <article class="admin-product-card" data-product-card="${esc(product.id)}">
+      <div class="admin-product-thumb-col">
+        <div class="admin-product-thumb">${productThumbnailMarkup(product)}</div>
+        <label class="admin-photo-upload-btn" title="1-click upload photo">
+          <span>${product.image_url ? "Change Photo" : "+ Photo"}</span>
+          <input type="file" accept="image/*" data-quick-photo="${esc(product.id)}" hidden>
+        </label>
+      </div>
       <div class="admin-product-copy">
         <div class="admin-product-heading"><div><h3>${esc(product.name)}</h3><small>${esc(product.category)}${product.subcategory ? ` · ${esc(product.subcategory)}` : ""}</small></div>
           <div class="admin-product-actions"><button class="icon-btn" data-edit="${esc(product.id)}" aria-label="Edit ${esc(product.name)}"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5 4 20zM13.5 7l3.5 3.5"/></svg></button><button class="icon-btn" data-delete="${esc(product.id)}" aria-label="Delete ${esc(product.name)}"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M8 7l1 13h6l1-13"/></svg></button></div>
@@ -294,9 +300,41 @@ async function renderProducts() {
         <div class="admin-product-variants">${(product.product_variants || []).map((variant) => `<span><strong>${esc(variant.label)}</strong><b>${formatINR(variant.price)}</b></span>`).join("") || `<small>No variants yet</small>`}</div>
       </div>
     </article>`).join("")}</div>` : `<div class="empty-state">No products yet. Add your first product to get started.</div>`;
-  list.querySelectorAll(".admin-product-thumb img").forEach((image) => image.addEventListener("error", () => {
-    image.parentElement.innerHTML = productThumbnailMarkup({ name: image.alt, category: image.dataset.category });
-  }, { once: true }));
+  bindProductThumbnailFallbacks(list);
+  list.querySelectorAll("[data-quick-photo]").forEach((input) => input.addEventListener("change", async (event) => {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    const product = products.find((item) => item.id === input.dataset.quickPhoto);
+    if (!product) return;
+    const label = input.closest(".admin-photo-upload-btn");
+    const labelText = label?.querySelector("span");
+    const card = input.closest("[data-product-card]");
+    const thumb = card?.querySelector(".admin-product-thumb");
+    if (labelText) labelText.textContent = "Uploading…";
+    input.disabled = true;
+    try {
+      const publicUrl = await uploadProductImage(file, shop.id, supabase);
+      const { error: updateError } = await supabase
+        .from("products")
+        .update({ image_url: publicUrl })
+        .eq("id", product.id)
+        .eq("shop_id", shop.id);
+      if (updateError) throw new Error(updateError.message);
+      product.image_url = publicUrl;
+      if (thumb) {
+        thumb.innerHTML = `<img src="${esc(publicUrl)}" alt="${esc(product.name)}" data-category="${esc(product.category || "")}" loading="lazy">`;
+        bindProductThumbnailFallbacks(thumb);
+      }
+      if (labelText) labelText.textContent = "Change Photo";
+      toast(`Photo updated for ${product.name}`);
+    } catch (uploadError) {
+      toast(uploadError instanceof Error ? uploadError.message : "Photo upload failed", "error");
+      if (labelText) labelText.textContent = product.image_url ? "Change Photo" : "+ Photo";
+    } finally {
+      input.disabled = false;
+      input.value = "";
+    }
+  }));
   list.querySelectorAll("[data-edit]").forEach((button) => button.addEventListener("click", () => openProductForm(products.find((p) => p.id === button.dataset.edit))));
   list.querySelectorAll("[data-delete]").forEach((button) => button.addEventListener("click", async () => {
     if (!confirm("Delete this product?")) return;
@@ -304,6 +342,15 @@ async function renderProducts() {
     if (deleteError) return toast(deleteError.message, "error");
     toast("Product deleted"); renderProducts();
   }));
+}
+
+function bindProductThumbnailFallbacks(root) {
+  root.querySelectorAll(".admin-product-thumb img").forEach((image) => image.addEventListener("error", () => {
+    image.parentElement.innerHTML = productThumbnailMarkup({
+      name: image.alt,
+      category: image.dataset.category
+    });
+  }, { once: true }));
 }
 
 function productThumbnailMarkup(product) {
@@ -346,7 +393,18 @@ async function openProductForm(existing = null) {
       <label>Subcategory<input name="subcategory" value="${esc(existing?.subcategory || "")}"></label>
       <label>Search Tags<input name="tags" value="${esc(existing?.search_tags || "")}"></label>
       <label>Replacement Product<select name="replacement"><option value="">None</option>${(allProducts || []).filter((p) => p.id !== existing?.id).map((p) => `<option value="${esc(p.id)}" ${existing?.replacement_product_id === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
-      <label>Photo<input type="file" name="photo" accept="image/*"></label>
+      <div class="product-photo-control">
+        <span class="product-photo-label">Product Photo</span>
+        <div class="product-photo-row">
+          <div id="product-form-preview" class="admin-product-thumb">${productThumbnailMarkup(existing || { name: "", category: "" })}</div>
+          <div class="product-photo-actions">
+            <label class="btn btn-outline logo-upload-label" for="product-photo-file">${existing?.image_url ? "Change Photo" : "Upload Photo"}</label>
+            <input id="product-photo-file" name="photo" type="file" accept="image/*" hidden>
+            <button class="btn btn-outline" type="button" id="product-remove-photo" ${existing?.image_url ? "" : "hidden"}>Remove</button>
+            <small id="product-photo-status">Auto-compressed (&lt;100KB)</small>
+          </div>
+        </div>
+      </div>
       <label>Or paste Image URL<input name="image_url" type="url" value="${esc(existing?.image_url || "")}" placeholder="https://…"></label>
       <label>Variant Label<input name="variant_label" value="${esc(existing?.product_variants?.[0]?.label || "Standard")}" required></label>
       <label>Selling Price<input name="price" type="number" min="0" step=".01" value="${esc(existing?.product_variants?.[0]?.price || "")}" required></label>
@@ -354,18 +412,68 @@ async function openProductForm(existing = null) {
       <label>In Stock<select name="in_stock"><option value="true" ${existing?.product_variants?.[0]?.in_stock !== false ? "selected" : ""}>Yes</option><option value="false" ${existing?.product_variants?.[0]?.in_stock === false ? "selected" : ""}>No</option></select></label>
       <button class="btn btn-primary" type="submit">${existing ? "Save Changes" : "Add Product"}</button>
     </form>`);
-  document.querySelector("#product-form").addEventListener("submit", async (event) => {
+  const productForm = document.querySelector("#product-form");
+  const photoInput = productForm.querySelector("#product-photo-file");
+  const previewBox = productForm.querySelector("#product-form-preview");
+  const photoStatus = productForm.querySelector("#product-photo-status");
+  const removePhotoBtn = productForm.querySelector("#product-remove-photo");
+  const imageUrlInput = productForm.elements.image_url;
+  const submitBtn = productForm.querySelector('button[type="submit"]');
+
+  photoInput.addEventListener("change", async () => {
+    const file = photoInput.files?.[0];
+    if (!file) return;
+    const objectUrl = URL.createObjectURL(file);
+    previewBox.innerHTML = `<img src="${objectUrl}" alt="Product preview">`;
+    const previewImg = previewBox.querySelector("img");
+    if (previewImg) previewImg.onload = () => URL.revokeObjectURL(objectUrl);
+    photoStatus.textContent = "Compressing & uploading…";
+    submitBtn.disabled = true;
+    try {
+      const publicUrl = await uploadProductImage(file, shop.id, supabase);
+      imageUrlInput.value = publicUrl;
+      previewBox.innerHTML = `<img src="${esc(publicUrl)}" alt="Product preview">`;
+      removePhotoBtn.hidden = false;
+      photoStatus.textContent = "Photo uploaded ✓";
+      toast("Photo uploaded");
+    } catch (uploadError) {
+      photoStatus.textContent = uploadError instanceof Error ? uploadError.message : "Upload failed";
+      toast(photoStatus.textContent, "error");
+    } finally {
+      submitBtn.disabled = false;
+      photoInput.value = "";
+    }
+  });
+
+  removePhotoBtn.addEventListener("click", () => {
+    imageUrlInput.value = "";
+    photoInput.value = "";
+    previewBox.innerHTML = productThumbnailMarkup({
+      name: productForm.elements.name.value,
+      category: productForm.elements.category.value
+    });
+    removePhotoBtn.hidden = true;
+    photoStatus.textContent = "Auto-compressed (<100KB)";
+  });
+
+  imageUrlInput.addEventListener("input", () => {
+    const url = imageUrlInput.value.trim();
+    if (url) {
+      previewBox.innerHTML = `<img src="${esc(url)}" alt="Product preview">`;
+      removePhotoBtn.hidden = false;
+    } else {
+      previewBox.innerHTML = productThumbnailMarkup({
+        name: productForm.elements.name.value,
+        category: productForm.elements.category.value
+      });
+      removePhotoBtn.hidden = true;
+    }
+  });
+
+  productForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    let imageUrl = String(form.get("image_url") || "").trim() || null;
-    const photo = form.get("photo");
-    if (photo && photo.size) {
-      const blob = await compressImage(photo);
-      const path = `${shop.id}/${crypto.randomUUID()}.jpg`;
-      const { error: uploadError } = await supabase.storage.from("product-images").upload(path, blob, { contentType: "image/jpeg", upsert: false });
-      if (uploadError) return toast(uploadError.message, "error");
-      imageUrl = supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl;
-    }
+    const imageUrl = String(form.get("image_url") || "").trim() || null;
     const payload = {
       shop_id: shop.id, name: form.get("name"), category: form.get("category"),
       subcategory: form.get("subcategory"), search_tags: form.get("tags"),

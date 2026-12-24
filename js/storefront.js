@@ -12,6 +12,7 @@ let variants = [];
 let cart = {};
 let category = "All";
 let searchQuery = "";
+const selectedVariants = {};
 let appliedVoucher = null;
 let receiptHandoffPending = false;
 let receiptHandoffWentHidden = false;
@@ -86,6 +87,10 @@ function getVisibleVariants() {
   return rows;
 }
 
+function isVariantInStock(variant) {
+  return variant.in_stock !== false && !(variant.stock_qty != null && Number(variant.stock_qty) <= 0);
+}
+
 function shopLogoMarkup(className = "shop-logo") {
   return shop.logo_url
     ? `<img class="${className}" src="${esc(shop.logo_url)}" alt="${esc(shop.name)} logo">`
@@ -98,21 +103,21 @@ function renderStore() {
     <header class="topbar">${shop.festive_banner ? `<div class="festive-banner"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>${esc(shop.festive_banner)}</div>` : ""}<div class="shop-head">
       <div class="shop-brand">${shopLogoMarkup("brand-icon shop-logo")}
       <div class="brand-copy"><strong>${esc(shop.name)}</strong>
-      <div class="shop-status-row"><span class="status-badge storefront-open"><i class="status-dot ${shop.is_open ? "open" : ""}"></i>${shop.is_open ? "Open" : "Closed"}</span><span class="delivery-pill">15–20 mins · Direct Order</span></div>
+      <div class="shop-status-row"><span class="status-badge storefront-open"><i class="status-dot ${shop.is_open ? "open" : ""}"></i>${shop.is_open ? "Open" : "Closed"} • COD</span><span class="delivery-pill">Delivery fee · ask shop</span></div>
       <small><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1116 0z"/><circle cx="12" cy="10" r="2.5"/></svg>${esc(shop.address || shop.shop_type || "Local Store")}</small></div></div>
       <button class="header-cart" id="header-cart" type="button" aria-label="Open cart">
         <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 11.2a2 2 0 002 1.6h8.7a2 2 0 001.9-1.4L22 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
         <span>Cart</span><b id="header-cart-count" class="header-cart-count">0</b>
       </button>
-    </div></header>
-    <div class="search-wrap"><div class="search-inner">
+    </div>
+    <div class="search-inner">
       <span class="search-icon" aria-hidden="true"><svg class="svg-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg></span>
       <input id="search-input" class="search-bar" placeholder='Search "atta", "surf", "maggi", "soap"...'>
       <div id="search-results" class="search-results"></div>
-    </div></div>
+    </div>
+    </header>
     <main class="store-main">
-      <div class="category-strip">${categories.map((item) => `<button class="chip ${item === category ? "active" : ""}" data-category="${esc(item)}">${esc(item)}</button>`).join("")}</div>
-      <div id="subcategory-strip" class="category-strip"></div>
+      <div class="category-strip" aria-label="Product categories">${categories.map((item) => `<button class="chip ${item === category ? "active" : ""}" data-category="${esc(item)}" aria-pressed="${item === category}">${esc(item)}</button>`).join("")}</div>
       <div class="section-title"><h2>${category === "All" ? "Popular products" : esc(category)}</h2></div>
       <div id="product-grid" class="product-grid">${renderProducts()}</div>
     </main>
@@ -124,6 +129,7 @@ function renderStore() {
     renderStore();
   }));
   document.querySelector("#search-input").addEventListener("input", onSearch);
+  bindProductImageFallbacks(app);
   app.querySelectorAll("img.shop-logo").forEach((image) => image.addEventListener("error", () => {
     const fallback = document.createElement("span");
     fallback.className = `${image.className} logo-monogram`;
@@ -164,31 +170,53 @@ function categoryPlaceholder(product) {
 
 function renderProducts(list = getVisibleVariants()) {
   if (!list.length) return `<div class="empty-state" style="grid-column:1/-1">No products found</div>`;
-  return list.map((variant) => {
-    const product = variant.product;
+  const productRows = new Map();
+  list.forEach((variant) => {
+    if (!productRows.has(variant.product.id)) {
+      productRows.set(variant.product.id, { product: variant.product, matchedVariants: [] });
+    }
+    productRows.get(variant.product.id).matchedVariants.push(variant);
+  });
+  return [...productRows.values()].map(({ product, matchedVariants }) => {
+    const productVariants = product.product_variants || [];
+    const variant = productVariants.find((item) => item.id === selectedVariants[product.id]) ||
+      matchedVariants.find(isVariantInStock) || matchedVariants[0];
+    if (!variant) return "";
     const quantity = cart[variant.id]?.quantity || 0;
     const recent = Date.now() - new Date(product.created_at).getTime() < 7 * 86400000;
-    const low = variant.stock_qty != null && variant.stock_qty > 0 && variant.stock_qty <= 5;
+    const inStock = isVariantInStock(variant);
+    const low = inStock && variant.stock_qty != null && Number(variant.stock_qty) <= 5;
     const replacement = products.find((item) => item.id === product.replacement_product_id);
-    return `<article class="product-card ${!variant.in_stock ? "out-stock" : ""}" id="product-${esc(product.id)}">
-      ${recent ? `<span class="badge new-badge">NEW</span>` : ""}
-      ${low ? `<span class="badge stock-badge">Only ${esc(variant.stock_qty)} left</span>` : ""}
-      <div class="product-image">${product.image_url
-        ? `<img src="${esc(product.image_url)}" alt="${esc(product.name)}">`
-        : categoryPlaceholder(product)}</div>
-      <div class="product-body">
-        <div class="product-name">${esc(product.name)}${!variant.in_stock ? ` <span class="badge out-badge">Out of Stock</span>` : ""}</div>
-        <div class="product-price">${formatINR(variant.price)}</div>
-        <div class="variant-pills">
-          ${(product.product_variants || []).map((item) => `<button class="variant-pill ${item.id === variant.id ? "active" : ""}" data-variant="${esc(item.id)}">${esc(item.label)}</button>`).join("")}
+    return `<article class="product-card ${!inStock ? "out-stock" : ""}" id="product-${esc(product.id)}">
+      <div class="product-info">
+        <div class="product-badges">${recent ? `<span class="badge new-badge">NEW</span>` : ""}${low ? `<span class="badge stock-badge">Only ${esc(variant.stock_qty)} left</span>` : ""}</div>
+        <div class="product-name">${esc(product.name)}</div>
+        <div class="variant-pills" aria-label="Choose a pack size">
+          ${productVariants.map((item) => `<button class="variant-pill ${item.id === variant.id ? "active" : ""}" data-variant="${esc(item.id)}" aria-pressed="${item.id === variant.id}">${esc(item.label)}</button>`).join("")}
         </div>
-        <div class="add-row">${!variant.in_stock ? "" : quantity
-          ? `<div class="stepper"><button data-minus="${esc(variant.id)}">−</button><span>${quantity}</span><button data-plus="${esc(variant.id)}">+</button></div>`
-          : `<button class="add-btn" data-add="${esc(variant.id)}">ADD</button>`}</div>
-        ${replacement ? `<button class="replacement" data-jump="${esc(replacement.id)}">Available instead: ${esc(replacement.name)} →</button>` : ""}
+        <div class="product-price">${formatINR(variant.price)}</div>
+        ${!inStock ? replacement
+          ? `<button class="replacement" data-jump="${esc(replacement.id)}">Available instead: ${esc(replacement.name)} →</button>`
+          : `<span class="badge out-badge">Out of Stock</span>` : ""}
+      </div>
+      <div class="product-image-wrap">
+        <div class="product-image">${product.image_url
+          ? `<img src="${esc(product.image_url)}" alt="${esc(product.name)}" data-product-image="${esc(product.id)}" loading="lazy">`
+          : categoryPlaceholder(product)}</div>
+        <div class="product-action-float">${inStock ? quantity
+          ? `<div class="stepper"><button data-minus="${esc(variant.id)}" aria-label="Remove one ${esc(product.name)}">−</button><span>${quantity}</span><button data-plus="${esc(variant.id)}" aria-label="Add one ${esc(product.name)}">+</button></div>`
+          : `<button class="add-btn" data-add="${esc(variant.id)}" aria-label="Add ${esc(product.name)} to cart">ADD</button>`
+          : `<span class="sold-out-pill">Sold out</span>`}</div>
       </div>
     </article>`;
   }).join("");
+}
+
+function bindProductImageFallbacks(root) {
+  root.querySelectorAll("img[data-product-image]").forEach((image) => image.addEventListener("error", () => {
+    const product = products.find((item) => item.id === image.dataset.productImage);
+    if (product) image.replaceWith(categoryPlaceholder(product));
+  }, { once: true }));
 }
 
 function onSearch(event) {
@@ -197,7 +225,9 @@ function onSearch(event) {
   const results = document.querySelector("#search-results");
   if (!query) {
     results.classList.remove("show");
-    document.querySelector("#product-grid").innerHTML = renderProducts();
+    const grid = document.querySelector("#product-grid");
+    grid.innerHTML = renderProducts();
+    bindProductImageFallbacks(grid);
     return;
   }
   const matches = searchVariants(query);
@@ -205,10 +235,18 @@ function onSearch(event) {
     `<button class="search-result" data-result="${esc(variant.id)}"><strong>${esc(variant.product.name)}</strong><br><small>${esc(variant.label)} · ${formatINR(variant.price)}</small></button>`
   ).join("") || `<div class="search-result">No matching products</div>`;
   results.classList.add("show");
-  document.querySelector("#product-grid").innerHTML = renderProducts(matches);
+  const grid = document.querySelector("#product-grid");
+  grid.innerHTML = renderProducts(matches);
+  bindProductImageFallbacks(grid);
   results.querySelectorAll("[data-result]").forEach((button) => button.addEventListener("click", () => {
+    const match = variants.find((row) => row.id === button.dataset.result);
+    if (match) selectedVariants[match.product.id] = match.id;
     document.querySelector("#search-input").value = button.textContent.trim();
+    searchQuery = match?.product.name || button.textContent.trim();
     results.classList.remove("show");
+    const filtered = searchVariants(searchQuery);
+    grid.innerHTML = renderProducts(filtered);
+    bindProductImageFallbacks(grid);
   }));
 }
 
@@ -224,12 +262,16 @@ function searchVariants(query) {
 function changeQuantity(id, delta) {
   const variant = variants.find((item) => item.id === id);
   if (!variant) return;
+  if (delta > 0 && !isVariantInStock(variant)) return toast("This item is out of stock", "error");
   if (delta > 0 && variant.stock_qty != null && (cart[id]?.quantity || 0) >= variant.stock_qty) return toast("Maximum available stock reached");
+  selectedVariants[variant.product.id] = id;
   const quantity = Math.max(0, (cart[id]?.quantity || 0) + delta);
   if (quantity) cart[id] = { variant, quantity };
   else delete cart[id];
   const visibleVariants = searchQuery ? searchVariants(searchQuery) : getVisibleVariants();
-  document.querySelector("#product-grid").innerHTML = renderProducts(visibleVariants);
+  const grid = document.querySelector("#product-grid");
+  grid.innerHTML = renderProducts(visibleVariants);
+  bindProductImageFallbacks(grid);
   renderCartBar();
 }
 
@@ -242,19 +284,8 @@ function renderCartBar() {
   if (countBadge) countBadge.textContent = String(count);
   if (headerCart) headerCart.setAttribute("aria-label", `Open cart, ${count} item${count === 1 ? "" : "s"}`);
   bar.innerHTML = count
-    ? `<button class="cart-bar" id="open-cart" type="button"><span class="cart-summary">${count} item${count === 1 ? "" : "s"} • ${formatINR(total)}</span><span class="cart-cta">View Cart →</span></button>`
+    ? `<button class="cart-bar" id="open-cart" type="button"><span class="cart-summary"><strong>${count} item${count === 1 ? "" : "s"}</strong><small>Subtotal · ${formatINR(total)}</small></span><span class="cart-cta">View Cart →</span></button>`
     : "";
-}
-
-function openVariantSheet(id) {
-  const variant = variants.find((item) => item.id === id);
-  if (!variant) return;
-  openSheet(`
-    <div class="sheet-head"><h3>${esc(variant.product.name)}</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    ${variant.product.product_variants.map((item) => `
-      <button class="cart-row variant-option" data-pick="${esc(item.id)}" style="width:100%;border:0;background:none;text-align:left">
-        <strong>${esc(item.label)}</strong><span>${formatINR(item.price)}</span>
-      </button>`).join("")}`);
 }
 
 function openSheet(content) {
@@ -612,7 +643,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.addEventListener("click", (event) => {
-  const button = event.target.closest("#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump],[data-pick]");
+  const button = event.target.closest("#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump]");
   if (!button) return;
   if (button.id === "header-cart" || button.id === "open-cart") {
     openCheckout();
@@ -634,17 +665,18 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (button.hasAttribute("data-variant")) {
-    openVariantSheet(button.dataset.variant);
+    const variant = variants.find((item) => item.id === button.dataset.variant);
+    if (!variant) return;
+    selectedVariants[variant.product.id] = variant.id;
+    const grid = document.querySelector("#product-grid");
+    grid.innerHTML = renderProducts(searchQuery ? searchVariants(searchQuery) : getVisibleVariants());
+    bindProductImageFallbacks(grid);
     return;
   }
   if (button.hasAttribute("data-jump")) {
     const target = document.querySelector(`[id="product-${CSS.escape(button.dataset.jump)}"]`);
     target?.scrollIntoView({ behavior: "smooth", block: "center" });
     return;
-  }
-  if (button.hasAttribute("data-pick")) {
-    changeQuantity(button.dataset.pick, 1);
-    closeSheet();
   }
 });
 
