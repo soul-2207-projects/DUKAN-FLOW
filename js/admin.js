@@ -549,23 +549,48 @@ async function renderStats() {
         <div class="kpi"><small>Linked Replacements</small><strong>${replacementCount}</strong></div>
       </div>
     </section>
-    <div class="panel-card"><h3>Customer Milestone Rewards</h3><form id="reward-form" class="form-grid">
-      <label>Minimum Spend (₹)<input name="spend" type="number" value="500"></label>
-      <label>Minimum Orders<input name="orders" type="number" value="3"></label>
-      <label>Voucher Discount (₹)<input name="discount" type="number" value="50"></label>
-      <button class="btn btn-primary" type="submit">Generate Voucher</button>
-    </form></div><div id="customer-list" class="panel-card"></div>`;
-  document.querySelector("#reward-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const code = `DF${crypto.randomUUID().replace(/-/g,"").slice(0,8).toUpperCase()}`;
-    await supabase.from("vouchers").insert({
-      shop_id: shop.id, code, discount_amount: Number(form.get("discount")),
-      min_spend: Number(form.get("spend")), single_use: true, active: true
-    });
-    const url = `https://wa.me/?text=${encodeURIComponent(`Your DukanFlow reward voucher: ${code}`)}`;
-    toast(`Voucher generated: ${code}`); window.open(url, "_blank");
+    <section class="panel-card voucher-manager">
+      <div class="voucher-manager-heading"><div><h2>Create Voucher</h2><p>Set a discount and control who can redeem it.</p></div></div>
+      <form id="voucher-form" class="form-grid">
+        <label>Code<input name="code" maxlength="40" pattern="[A-Za-z0-9_-]+" placeholder="SNACK50" required></label>
+        <label>Discount (₹)<input name="discount" type="number" min="0.01" step="0.01" placeholder="50" required></label>
+        <label>Min Order Value (₹)<input name="min_order_amount" type="number" min="0" step="0.01" value="0" required></label>
+        <label>Max Uses<input name="max_uses" type="number" min="1" step="1" value="1" required></label>
+        <label>Optional Customer Phone<input name="customer_phone" type="tel" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="Leave blank for all customers"></label>
+        <button class="btn btn-primary" type="submit">Create Voucher</button>
+      </form>
+    </section>
+    <section id="voucher-list" class="panel-card voucher-list-panel"><div class="skeleton"></div></section>
+    <div id="customer-list" class="panel-card"></div>`;
+  const voucherForm = document.querySelector("#voucher-form");
+    voucherForm.querySelector('[name="code"]').addEventListener("input", (event) => {
+    event.currentTarget.value = event.currentTarget.value.toUpperCase();
   });
+  voucherForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const submitButton = formElement.querySelector('[type="submit"]');
+    const form = new FormData(formElement);
+    const payload = {
+      shop_id: shop.id,
+      code: String(form.get("code")).trim().toUpperCase(),
+      discount_amount: Number(form.get("discount")),
+      min_order_amount: Number(form.get("min_order_amount")),
+      max_uses: Number(form.get("max_uses")),
+      customer_phone: String(form.get("customer_phone") || "").trim() || null,
+      is_active: true
+    };
+    submitButton.disabled = true;
+    const { error } = await supabase.from("vouchers").insert(payload);
+    submitButton.disabled = false;
+    if (error) return toast(error.message, "error");
+    formElement.reset();
+    formElement.elements.namedItem("min_order_amount").value = "0";
+    formElement.elements.namedItem("max_uses").value = "1";
+    toast(`Voucher ${payload.code} created`);
+    await renderVoucherList();
+  });
+  await renderVoucherList();
   const totals = {};
   completedOrders.forEach((order) => {
     const key = order.customer_phone;
@@ -574,6 +599,60 @@ async function renderStats() {
     totals[key].spend += Number(order.total_amount); totals[key].count++;
   });
   document.querySelector("#customer-list").innerHTML = `<h3>Top Customers</h3><p class="muted-note">Spend and order counts include delivered and paid orders only.</p>${Object.values(totals).sort((a,b) => b.spend-a.spend).slice(0,10).map((c) => `<p class="top-customer"><strong>${esc(c.name)}</strong><br><small>${esc(c.phone)} · ${formatINR(c.spend)} · ${c.count} completed orders</small></p>`).join("") || "<p>No completed orders yet</p>"}`;
+}
+
+async function renderVoucherList() {
+  const target = document.querySelector("#voucher-list");
+  if (!target) return;
+  target.innerHTML = `<div class="skeleton"></div>`;
+  const { data: vouchers, error } = await supabase.from("vouchers")
+    .select("id,code,discount_amount,min_order_amount,max_uses,used_count,is_active,customer_phone,created_at")
+    .eq("shop_id", shop.id)
+    .order("created_at", { ascending: false });
+  if (error) {
+    target.innerHTML = `<p class="empty-state">Unable to load vouchers.</p>`;
+    return toast(error.message, "error");
+  }
+  target.innerHTML = `<div class="voucher-list-heading"><div><h2>Active &amp; Past Vouchers</h2><p>Usage and availability across your shop.</p></div><span>${vouchers?.length || 0} total</span></div>
+    ${vouchers?.length ? `<div class="voucher-list">${vouchers.map((voucher) => {
+      const exhausted = Number(voucher.used_count) >= Number(voucher.max_uses);
+      return `<article class="voucher-row" data-voucher-row="${esc(voucher.id)}">
+        <div class="voucher-details"><strong>${esc(voucher.code)}</strong><span>${formatINR(voucher.discount_amount)} OFF · Min ${formatINR(voucher.min_order_amount)}</span><small>${voucher.customer_phone ? `For ${esc(voucher.customer_phone)}` : "Available to all customers"}</small></div>
+        <div class="voucher-usage"><strong>${esc(voucher.used_count)} / ${esc(voucher.max_uses)} used</strong><small>${exhausted ? "Usage limit reached" : voucher.is_active ? "Available" : "Deactivated"}</small></div>
+        <label class="voucher-toggle-label stock-toggle-label"><span>${voucher.is_active ? "Active" : "Deactivated"}</span><input type="checkbox" role="switch" data-voucher-toggle="${esc(voucher.id)}" ${voucher.is_active ? "checked" : ""} ${exhausted ? "disabled" : ""} aria-label="${voucher.is_active ? "Deactivate" : "Activate"} voucher ${esc(voucher.code)}"><span class="stock-toggle"></span></label>
+        <div class="voucher-actions"><button class="btn btn-outline" type="button" data-voucher-share="${esc(voucher.id)}">Share on WhatsApp</button><button class="btn btn-outline voucher-delete" type="button" data-voucher-delete="${esc(voucher.id)}">Delete</button></div>
+      </article>`;
+    }).join("")}</div>` : `<p class="empty-state">No vouchers yet. Create one above to get started.</p>`}`;
+  const shareMessages = new Map((vouchers || []).map((voucher) => {
+    const shareMessage = `${shop.name}: Use voucher ${voucher.code} for ${formatINR(voucher.discount_amount)} off${Number(voucher.min_order_amount) ? ` on orders above ${formatINR(voucher.min_order_amount)}` : ""}. ${location.origin}${location.pathname.replace("admin.html", "")}index.html?shop=${encodeURIComponent(shop.slug)}`;
+    return [voucher.id, shareMessage];
+  }));
+  target.querySelectorAll("[data-voucher-toggle]").forEach((input) => input.addEventListener("change", async () => {
+    const { error: updateError } = await supabase.from("vouchers")
+      .update({ is_active: input.checked })
+      .eq("id", input.dataset.voucherToggle)
+      .eq("shop_id", shop.id);
+    if (updateError) {
+      input.checked = !input.checked;
+      return toast(updateError.message, "error");
+    }
+    toast(input.checked ? "Voucher activated" : "Voucher deactivated");
+    await renderVoucherList();
+  }));
+  target.querySelectorAll("[data-voucher-share]").forEach((button) => button.addEventListener("click", () => {
+    const message = shareMessages.get(button.dataset.voucherShare);
+    if (message) window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+  }));
+  target.querySelectorAll("[data-voucher-delete]").forEach((button) => button.addEventListener("click", async () => {
+    const voucher = (vouchers || []).find((item) => item.id === button.dataset.voucherDelete);
+    if (!voucher || !confirm(`Delete voucher ${voucher.code}?`)) return;
+    const { error: deleteError } = await supabase.from("vouchers").delete()
+      .eq("id", voucher.id)
+      .eq("shop_id", shop.id);
+    if (deleteError) return toast(deleteError.message, "error");
+    toast(`Voucher ${voucher.code} deleted`);
+    await renderVoucherList();
+  }));
 }
 
 function renderProfile() {

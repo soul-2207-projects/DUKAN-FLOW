@@ -12,6 +12,7 @@ let variants = [];
 let cart = {};
 let category = "All";
 let searchQuery = "";
+let appliedVoucher = null;
 let receiptHandoffPending = false;
 let receiptHandoffWentHidden = false;
 let receiptHandoffArmTimer;
@@ -271,6 +272,7 @@ function openCheckout() {
 }
 
 function openCheckoutWithValues(customer) {
+  appliedVoucher = null;
   const rows = Object.values(cart);
   const subtotal = rows.reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0);
   openSheet(`
@@ -280,15 +282,119 @@ function openCheckoutWithValues(customer) {
       <label>Name<input name="name" value="${esc(customer.name || "")}" required></label>
       <label>Phone (10 digits)<input name="phone" value="${esc(customer.phone || "")}" pattern="[0-9]{10}" maxlength="10" required></label>
       <label>Delivery Address / Hostel & Room<textarea name="address" required>${esc(customer.address || "")}</textarea></label>
-      <label>Voucher Code<input name="voucher" value="${esc(customer.voucher || "")}" placeholder="Optional"></label>
-      <div class="payment-options">
-        <label class="payment-option"><input type="radio" name="payment" value="COD" ${customer.payment === "UPI" ? "" : "checked"}> Cash on Delivery (COD)</label>
-        <label class="payment-option"><input type="radio" name="payment" value="UPI" ${customer.payment === "UPI" ? "checked" : ""}> Pay via UPI</label>
+      <div class="voucher-entry">
+        <label for="checkout-voucher">Voucher Code</label>
+        <div class="voucher-input-row"><input id="checkout-voucher" name="voucher" placeholder="Enter code"><button class="btn btn-outline" id="apply-voucher" type="button">Apply</button><button class="btn btn-outline voucher-remove" id="remove-voucher" type="button" hidden>Remove</button></div>
+        <p id="voucher-message" class="voucher-message" role="status" aria-live="polite"></p>
       </div>
-      <div class="receipt-line"><strong>Payable</strong><strong id="payable">${formatINR(subtotal)}</strong></div>
-      <button class="btn btn-primary btn-wide" type="submit" ${rows.length ? "" : "disabled"}>Place Order</button>
+      <div class="checkout-summary" aria-live="polite">
+        <div class="checkout-summary-row"><span>Subtotal</span><strong id="checkout-subtotal">${formatINR(subtotal)}</strong></div>
+        <div class="checkout-summary-row checkout-discount-row" id="checkout-discount-row" hidden><span>Voucher Discount</span><strong id="checkout-discount">−${formatINR(0)}</strong></div>
+        <div class="checkout-summary-row checkout-final-row"><strong>Final Total</strong><strong id="checkout-final-total">${formatINR(subtotal)}</strong></div>
+      </div>
+      <div class="checkout-actions">
+        <button class="btn btn-primary btn-wide" type="submit" data-order-action="upi-whatsapp" ${rows.length && shop.upi_id ? "" : "disabled"}>${shop.upi_id ? "Pay via UPI &amp; Share on WhatsApp" : "UPI unavailable for this shop"}</button>
+        <button class="btn btn-outline btn-wide" type="submit" data-order-action="cod-whatsapp" ${rows.length ? "" : "disabled"}>Cash on Delivery &amp; Share on WhatsApp</button>
+        <button class="btn btn-outline btn-wide" type="submit" data-order-action="save-bill" ${rows.length ? "" : "disabled"}>Save / Download Bill</button>
+      </div>
     </form>`);
-  document.querySelector("#checkout-form").addEventListener("submit", placeOrder);
+  const form = document.querySelector("#checkout-form");
+  const voucherInput = form.elements.voucher;
+  document.querySelector("#apply-voucher").addEventListener("click", applyVoucher);
+  document.querySelector("#remove-voucher").addEventListener("click", () => {
+    appliedVoucher = null;
+    voucherInput.value = "";
+    setVoucherMessage("");
+    updateCheckoutSummary(subtotal);
+  });
+  voucherInput.addEventListener("input", () => {
+    if (appliedVoucher && voucherInput.value.trim().toUpperCase() !== appliedVoucher.code) {
+      appliedVoucher = null;
+      setVoucherMessage("");
+      updateCheckoutSummary(subtotal);
+    }
+  });
+  form.elements.phone.addEventListener("input", () => {
+    if (!appliedVoucher) return;
+    appliedVoucher = null;
+    setVoucherMessage("Phone changed. Apply the voucher again.");
+    updateCheckoutSummary(subtotal);
+  });
+  voucherInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      applyVoucher();
+    }
+  });
+  form.addEventListener("submit", placeOrder);
+}
+
+function checkoutSubtotal() {
+  return Object.values(cart).reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0);
+}
+
+function setVoucherMessage(message, type = "") {
+  const element = document.querySelector("#voucher-message");
+  if (!element) return;
+  element.className = `voucher-message${type ? ` ${type}` : ""}`;
+  element.textContent = message;
+}
+
+function updateCheckoutSummary(subtotal = checkoutSubtotal()) {
+  const discount = appliedVoucher ? Number(appliedVoucher.discount_amount) : 0;
+  const discountRow = document.querySelector("#checkout-discount-row");
+  const discountAmount = document.querySelector("#checkout-discount");
+  const finalTotal = document.querySelector("#checkout-final-total");
+  const removeButton = document.querySelector("#remove-voucher");
+  if (!discountRow || !discountAmount || !finalTotal || !removeButton) return;
+  discountRow.hidden = !appliedVoucher;
+  discountAmount.textContent = `−${formatINR(discount)}`;
+  finalTotal.textContent = formatINR(Math.max(0, subtotal - discount));
+  removeButton.hidden = !appliedVoucher;
+}
+
+async function applyVoucher() {
+  const form = document.querySelector("#checkout-form");
+  if (!form) return;
+  const code = String(form.elements.voucher.value || "").trim().toUpperCase();
+  if (!code) {
+    appliedVoucher = null;
+    setVoucherMessage("Enter a voucher code to apply.", "error");
+    updateCheckoutSummary();
+    return;
+  }
+  const button = document.querySelector("#apply-voucher");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  const { data, error } = await supabase.rpc("validate_voucher", {
+    p_shop_id: shop.id,
+    p_code: code,
+    p_subtotal: checkoutSubtotal(),
+    p_customer_phone: String(form.elements.phone.value || "").trim() || null
+  });
+  button.disabled = false;
+  button.textContent = "Apply";
+  if (error) {
+    appliedVoucher = null;
+    setVoucherMessage(error.message, "error");
+    updateCheckoutSummary();
+    return;
+  }
+  const result = Array.isArray(data) ? data[0] : data;
+  if (!result?.valid) {
+    appliedVoucher = null;
+    setVoucherMessage(result?.reason || "Invalid voucher code.", "error");
+    updateCheckoutSummary();
+    return;
+  }
+  appliedVoucher = {
+    code: result.code || code,
+    discount_amount: Number(result.discount_amount || 0),
+    final_total: Number(result.final_total || 0)
+  };
+  form.elements.voucher.value = appliedVoucher.code;
+  setVoucherMessage(`Voucher ${appliedVoucher.code} applied! You saved ${formatINR(appliedVoucher.discount_amount)}`, "success");
+  updateCheckoutSummary();
 }
 
 function currentCheckoutValues() {
@@ -299,32 +405,99 @@ function currentCheckoutValues() {
     name: values.get("name"),
     phone: values.get("phone"),
     address: values.get("address"),
-    voucher: values.get("voucher"),
-    payment: values.get("payment")
+    voucher: values.get("voucher")
   };
 }
 
 async function placeOrder(event) {
   event.preventDefault();
-  const form = new FormData(event.currentTarget);
+  const checkoutForm = event.currentTarget;
+  const form = new FormData(checkoutForm);
   const phone = String(form.get("phone"));
   if (!/^\d{10}$/.test(phone)) return toast("Enter a valid 10-digit phone number", "error");
+  const action = event.submitter?.dataset.orderAction || "cod-whatsapp";
+  const method = action === "upi-whatsapp" ? "UPI" : "COD";
+  const voucherCode = String(form.get("voucher") || "").trim().toUpperCase();
+  if (voucherCode && (!appliedVoucher || appliedVoucher.code !== voucherCode)) {
+    setVoucherMessage("Apply the voucher code before placing your order.", "error");
+    return;
+  }
   const items = Object.values(cart).map((row) => ({
     variant_id: row.variant.id,
     quantity: row.quantity
   }));
+  const handoffWindows = action === "save-bill" ? null : reserveHandoffWindows(method);
+  const orderButtons = [...checkoutForm.querySelectorAll("[data-order-action]")];
+  const orderButtonStates = new Map(orderButtons.map((button) => [button, button.disabled]));
+  const submitter = event.submitter;
+  orderButtons.forEach((button) => { button.disabled = true; });
+  if (submitter) submitter.textContent = "Placing order…";
   saveCustomerFill({ name: form.get("name"), phone, address: form.get("address") });
   const { data, error } = await supabase.rpc("place_order", {
     p_shop_id: shop.id,
     p_customer_name: form.get("name"),
     p_customer_phone: phone,
     p_delivery_note: form.get("address"),
-    p_payment_method: form.get("payment"),
-    p_voucher_code: form.get("voucher") || null,
+    p_payment_method: method,
+    p_voucher_code: appliedVoucher?.code || null,
     p_items: items
   });
-  if (error) return toast(error.message, "error");
-  showReceipt(data);
+  if (error) {
+    closeHandoffWindows(handoffWindows);
+    orderButtons.forEach((button) => { button.disabled = orderButtonStates.get(button); });
+    if (submitter) submitter.textContent = submitter.dataset.orderAction === "upi-whatsapp"
+      ? "Pay via UPI & Share on WhatsApp"
+      : submitter.dataset.orderAction === "save-bill"
+        ? "Save / Download Bill"
+        : "Cash on Delivery & Share on WhatsApp";
+    if (appliedVoucher) {
+      appliedVoucher = null;
+      setVoucherMessage(error.message, "error");
+      updateCheckoutSummary();
+    } else toast(error.message, "error");
+    return;
+  }
+  const handoff = showReceipt(data);
+  if (action === "save-bill") {
+    window.setTimeout(() => window.print(), 0);
+    return;
+  }
+  if (!handoffWindows || !navigateHandoffWindows(handoffWindows, method, handoff)) {
+    closeHandoffWindows(handoffWindows);
+    toast("Order placed. Allow pop-ups, then use the bill action to continue.", "error");
+    return;
+  }
+  finishReceiptHandoff();
+}
+
+function reserveHandoffWindows(method) {
+  const windows = {
+    upi: method === "UPI" ? window.open("about:blank", "_blank") : null,
+    whatsapp: window.open("about:blank", "_blank")
+  };
+  if (!windows.whatsapp || (method === "UPI" && !windows.upi)) {
+    closeHandoffWindows(windows);
+    return null;
+  }
+  [windows.upi, windows.whatsapp].filter(Boolean).forEach((popup) => { popup.opener = null; });
+  return windows;
+}
+
+function closeHandoffWindows(windows) {
+  if (!windows) return;
+  [windows.upi, windows.whatsapp].filter(Boolean).forEach((popup) => {
+    if (!popup.closed) popup.close();
+  });
+}
+
+function navigateHandoffWindows(windows, method, handoff) {
+  if (!windows?.whatsapp || windows.whatsapp.closed) return false;
+  if (method === "UPI") {
+    if (!windows.upi || windows.upi.closed) return false;
+    windows.upi.location.replace(handoff.upiLink);
+  }
+  windows.whatsapp.location.replace(handoff.whatsappUrl);
+  return true;
 }
 
 function showReceipt(result) {
@@ -333,21 +506,34 @@ function showReceipt(result) {
   receiptHandoffWentHidden = false;
   const receipt = Array.isArray(result) ? result[0] : result;
   const rows = Object.values(cart);
+  const subtotal = Number(receipt.subtotal_amount ?? rows.reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0));
+  const discount = Number(receipt.discount_amount || 0);
+  const total = Number(receipt.total_amount || 0);
+  const voucherCode = receipt.voucher_code || appliedVoucher?.code || "";
+  const method = receipt.payment_method || "COD";
   const progress = Math.min(100, Number(receipt.loyalty_progress || 0));
-  const upiLink = buildUpiLink(shop.upi_id, shop.name, receipt.total_amount, receipt.order_code);
+  const upiLink = buildUpiLink(shop.upi_id, shop.name, total, receipt.order_code);
+  const whatsappUrl = buildWhatsAppBill(
+    shop.whatsapp_number,
+    shop.name,
+    receipt.order_code,
+    rows.map((row) => ({ name: row.variant.product.name, quantity: row.quantity, price: row.variant.price })),
+    total,
+    { subtotal, discount, voucherCode }
+  );
   openSheet(`
     <div class="receipt">
       <div class="sheet-head"><h3>Customer Digital Bill</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div class="receipt-branding">${shopLogoMarkup("receipt-shop-logo")}<div><strong>${esc(shop.name)}</strong><small>${esc(receipt.order_code)}</small></div></div>
       ${rows.map((row) => `<div class="receipt-line"><span>${esc(row.variant.product.name)} × ${row.quantity}</span><strong>${formatINR(row.variant.price * row.quantity)}</strong></div>`).join("")}
-      ${Number(receipt.discount_amount || 0) ? `<div class="receipt-line"><span>Discount</span><strong>−${formatINR(receipt.discount_amount)}</strong></div>` : ""}
-      <div class="receipt-line"><strong>Total</strong><strong>${formatINR(receipt.total_amount)}</strong></div>
-      <small>Payment: ${esc(receipt.payment_method || "COD")}</small>
+      <div class="receipt-line"><span>Subtotal</span><strong>${formatINR(subtotal)}</strong></div>
+      ${discount ? `<div class="receipt-line"><span>Voucher Discount${voucherCode ? ` · ${esc(voucherCode)}` : ""}</span><strong>−${formatINR(discount)}</strong></div>` : ""}
+      <div class="receipt-line"><strong>Final Payable</strong><strong>${formatINR(total)}</strong></div>
+      <small>Payment: ${esc(method)}</small>
       <div class="milestone"><span style="width:${progress}%"></span></div>
       <small>Customer milestone progress</small>
-      ${shop.upi_id ? `<div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div><a id="receipt-upi" class="btn btn-primary btn-wide" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${esc(upiLink)}">Pay via UPI</a>` : ""}
-      <a id="receipt-whatsapp" class="btn btn-outline btn-wide" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="${esc(buildWhatsAppBill(shop.whatsapp_number, shop.name, receipt.order_code, rows.map((row) => ({ name: row.variant.product.name, quantity: row.quantity, price: row.variant.price })), receipt.total_amount))}" target="_blank" rel="noopener">Send Order on WhatsApp</a>
-      <button class="btn btn-outline btn-wide" id="print-bill" style="margin-top:8px">Download / Print Bill</button>
+      ${method === "UPI" && shop.upi_id && window.QRCode ? `<div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div>` : ""}
+      <div class="receipt-actions"><button class="btn btn-primary btn-wide" id="receipt-handoff" type="button">${method === "UPI" ? "Pay via UPI & Share on WhatsApp" : "Cash on Delivery & Share on WhatsApp"}</button><button class="btn btn-outline btn-wide" id="print-bill" type="button">Save / Download Bill</button></div>
     </div>`);
   document.querySelectorAll(".receipt-shop-logo[src]").forEach((image) => image.addEventListener("error", () => {
     const fallback = document.createElement("span");
@@ -355,11 +541,12 @@ function showReceipt(result) {
     fallback.textContent = shopMonogram(shop.name);
     image.replaceWith(fallback);
   }, { once: true }));
-  if (shop.upi_id && window.QRCode) new QRCode(document.querySelector("#receipt-qr"), { text: upiLink, width: 160, height: 160 });
+  if (method === "UPI" && shop.upi_id && window.QRCode) new QRCode(document.querySelector("#receipt-qr"), { text: upiLink, width: 160, height: 160 });
   document.querySelector("#print-bill")?.addEventListener("click", () => window.print());
-  document.querySelector("#receipt-whatsapp")?.addEventListener("click", handleReceiptHandoff);
-  document.querySelector("#receipt-upi")?.addEventListener("click", handleReceiptHandoff);
+  document.querySelector("#receipt-handoff")?.addEventListener("click", () => handleReceiptHandoff(method, { upiLink, whatsappUrl }));
   resetStorefrontAfterOrder();
+  appliedVoucher = null;
+  return { upiLink, whatsappUrl };
 }
 
 function resetStorefrontAfterOrder() {
@@ -377,7 +564,16 @@ function closeReceiptModal() {
   if (backdrop?.querySelector(".receipt")) closeSheet();
 }
 
-function handleReceiptHandoff() {
+function handleReceiptHandoff(method, handoff) {
+  const windows = reserveHandoffWindows(method);
+  if (!windows || !navigateHandoffWindows(windows, method, handoff)) {
+    closeHandoffWindows(windows);
+    return toast("Allow pop-ups to open the payment and WhatsApp links.", "error");
+  }
+  finishReceiptHandoff();
+}
+
+function finishReceiptHandoff() {
   receiptHandoffPending = true;
   receiptHandoffWentHidden = false;
   receiptHandoffToastAt = Date.now();

@@ -83,17 +83,26 @@ export function normalizeIndianWhatsAppPhone(raw) {
   return digits;
 }
 
-export function buildWhatsAppBill(phone, shopName, orderCode, items, total) {
+export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summary = null) {
   const normalizedPhone = normalizeIndianWhatsAppPhone(phone);
   const message = [
     `*${shopName}*`,
     `Order: ${orderCode}`,
     "",
-    ...items.map((item) => `${item.quantity} x ${item.name} - ${formatINR(item.price * item.quantity)}`),
-    "",
-    `*Total: ${formatINR(total)}*`
+    ...items.map((item) => `${item.quantity} x ${item.name} - ${formatINR(item.price * item.quantity)}`)
   ].join("\n");
-  return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
+  const summaryLines = summary
+    ? [
+        "",
+        `Subtotal: ${formatINR(summary.subtotal)}`,
+        ...(Number(summary.discount) > 0
+          ? [`Voucher${summary.voucherCode ? ` ${summary.voucherCode}` : ""}: -${formatINR(summary.discount)}`]
+          : []),
+        `*Final Total: ${formatINR(total)}*`
+      ]
+    : ["", `*Total: ${formatINR(total)}*`];
+  const billMessage = `${message}${summaryLines.length ? `\n${summaryLines.join("\n")}` : ""}`;
+  return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(billMessage)}`;
 }
 
 export function buildUpiLink(upiId, name, amount, orderCode) {
