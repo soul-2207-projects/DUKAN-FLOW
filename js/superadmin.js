@@ -1,5 +1,6 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { esc, formatINR, slugify, toast, compressImage, uploadProductImage, uploadShopLogo as uploadShopLogoFile, shopMonogram } from "./utils.js";
+import { resolveAutoProductImage } from "./foodImages.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#superadmin-app");
@@ -387,6 +388,8 @@ function openShopTools(shop) {
         <div><strong>Existing Products · Quick Photo Upload</strong><p>Attach or replace real product photos in 1 click.</p></div>
         <span id="shop-tools-photos-count" class="live-stock-count">Loading…</span>
       </div>
+      <button class="btn btn-outline" id="shop-tools-auto-fill" type="button">Auto-Fill Missing Photos</button>
+      <p id="shop-tools-auto-fill-status" class="super-tool-status" role="status" aria-live="polite"></p>
       <div id="shop-tools-products-photos" class="super-products-photo-list"><div class="skeleton" style="height:80px"></div></div>
     </section>
   </section>`;
@@ -432,6 +435,8 @@ async function loadShopProductPhotos(shop, modal) {
   }
   const rows = products || [];
   if (countEl) countEl.textContent = `${rows.length} product${rows.length === 1 ? "" : "s"}`;
+  const autoFillButton = modal.querySelector("#shop-tools-auto-fill");
+  if (autoFillButton) autoFillButton.onclick = () => autoFillShopPhotos(rows, shop, modal, autoFillButton);
   if (!rows.length) {
     listEl.innerHTML = `<p class="muted-note" style="margin:0">No products in this shop yet. Import via CSV or AI Bill Scanner above.</p>`;
     return;
@@ -481,6 +486,53 @@ async function loadShopProductPhotos(shop, modal) {
       input.value = "";
     }
   }));
+}
+
+async function autoFillShopPhotos(products, shop, modal, button) {
+  const status = modal.querySelector("#shop-tools-auto-fill-status");
+  const missing = products.filter((product) => !String(product.image_url || "").trim());
+  if (!missing.length) {
+    status.textContent = "All products already have photos.";
+    return;
+  }
+
+  button.disabled = true;
+  status.classList.remove("error");
+  let updated = 0;
+  let unresolved = 0;
+  const failures = [];
+  for (let offset = 0; offset < missing.length; offset += 4) {
+    const batch = missing.slice(offset, offset + 4);
+    status.textContent = `Finding photos… ${Math.min(offset + batch.length, missing.length)}/${missing.length}`;
+    await Promise.all(batch.map(async (product) => {
+      try {
+        const imageUrl = await resolveAutoProductImage(product.name, product.category);
+        if (!imageUrl) {
+          unresolved++;
+          return;
+        }
+        const { data, error } = await supabase.from("products")
+          .update({ image_url: imageUrl })
+          .eq("id", product.id)
+          .eq("shop_id", shop.id)
+          .or("image_url.is.null,image_url.eq.")
+          .select("id");
+        if (error) throw new Error(error.message);
+        if (data?.length) {
+          product.image_url = imageUrl;
+          updated++;
+        } else {
+          unresolved++;
+        }
+      } catch (error) {
+        failures.push(`${product.name}: ${error instanceof Error ? error.message : "Unable to save photo."}`);
+      }
+    }));
+  }
+  button.disabled = false;
+  status.classList.toggle("error", failures.length > 0);
+  status.textContent = `Added photos to ${updated} product(s).${unresolved ? ` ${unresolved} skipped.` : ""}${failures.length ? ` ${failures.length} failed: ${failures[0]}` : ""}`;
+  if (modal.isConnected) await loadShopProductPhotos(shop, modal);
 }
 
 function bindSuperPhotoFallbacks(root) {
@@ -570,7 +622,10 @@ async function importShopCsv(file, shop, modal) {
         subcategory: value("subcategory") || null,
         search_tags: value("tags") || null
       };
-      const imageUrl = value("image");
+      let imageUrl = value("image");
+      if (!imageUrl && !String(product?.image_url || "").trim()) {
+        imageUrl = await resolveAutoProductImage(name, productFields.category || product?.category);
+      }
       if (imageUrl) productFields.image_url = imageUrl;
       if (product) {
         const updateFields = { name };
@@ -755,17 +810,28 @@ async function renderShopScanReview(items, shop, modal) {
           throw new Error(`Enter a valid quantity and price for ${row.productName}.`);
         }
         let product = row.matched || knownProducts.find((item) => item.name.trim().toLowerCase() === row.productName.toLowerCase());
+        const imageUrl = product?.image_url
+          ? null
+          : await resolveAutoProductImage(row.productName, row.category || product?.category);
         if (!product) {
           const { data, error: insertProductError } = await supabase.from("products").insert({
             shop_id: shop.id,
             name: row.productName,
             category: row.category || null,
             subcategory: row.subcategory || null,
-            search_tags: row.tags || null
+            search_tags: row.tags || null,
+            image_url: imageUrl || null
           }).select("*, product_variants(*)").single();
           if (insertProductError) throw new Error(insertProductError.message);
           product = { ...data, product_variants: data.product_variants || [] };
           knownProducts.push(product);
+        } else if (imageUrl) {
+          const { error: updateProductError } = await supabase.from("products")
+            .update({ image_url: imageUrl })
+            .eq("id", product.id)
+            .eq("shop_id", shop.id);
+          if (updateProductError) throw new Error(updateProductError.message);
+          product.image_url = imageUrl;
         }
 
         const productVariants = product.product_variants || (product.product_variants = []);

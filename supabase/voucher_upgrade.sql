@@ -4,6 +4,22 @@ alter table public.shops
   add column if not exists delivery_fee numeric(12,2) not null default 0 check (delivery_fee >= 0);
 alter table public.orders
   add column if not exists delivery_fee numeric(12,2) not null default 0 check (delivery_fee >= 0);
+alter table public.orders add column if not exists cancel_token uuid;
+alter table public.orders add column if not exists cancelled_by text;
+alter table public.orders add column if not exists cancelled_at timestamptz;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.orders'::regclass and conname = 'orders_cancelled_by_check'
+  ) then
+    alter table public.orders
+      add constraint orders_cancelled_by_check check (cancelled_by is null or cancelled_by in ('customer','shop'));
+  end if;
+end;
+$$;
+create unique index if not exists orders_cancel_token_unique_idx
+  on public.orders (cancel_token) where cancel_token is not null;
 
 create table if not exists public.vouchers (
   id uuid primary key default gen_random_uuid(),
@@ -243,6 +259,8 @@ begin
 end;
 $$;
 
+drop function if exists public.place_order(uuid,text,text,text,text,text,jsonb);
+
 create or replace function public.place_order(
   p_shop_id uuid,
   p_customer_name text,
@@ -250,7 +268,8 @@ create or replace function public.place_order(
   p_delivery_note text,
   p_payment_method text,
   p_voucher_code text,
-  p_items jsonb
+  p_items jsonb,
+  p_cancel_token uuid
 )
 returns jsonb
 language plpgsql
@@ -281,6 +300,7 @@ begin
   if p_payment_method is null or p_payment_method not in ('COD','UPI') then
     raise exception 'Invalid payment method';
   end if;
+  if p_cancel_token is null then raise exception 'A customer cancellation token is required'; end if;
 
   select * into v_shop from public.shops
   where id = p_shop_id and subscription_status in ('trial','active')
@@ -357,10 +377,10 @@ begin
   v_order_code := 'DF-' || upper(substr(replace(gen_random_uuid()::text,'-',''),1,8));
 
   insert into public.orders(
-    shop_id, order_code, customer_name, customer_phone, delivery_note,
+    shop_id, order_code, customer_name, customer_phone, delivery_note, cancel_token,
     payment_method, status, items, subtotal_amount, discount_amount, delivery_fee, total_amount, voucher_code
   ) values (
-    p_shop_id, v_order_code, p_customer_name, p_customer_phone, p_delivery_note,
+    p_shop_id, v_order_code, p_customer_name, p_customer_phone, p_delivery_note, p_cancel_token,
     p_payment_method, 'pending', v_items, v_subtotal, v_discount, v_delivery_fee, v_total, v_applied_voucher_code
   ) returning * into v_order;
 
@@ -379,6 +399,7 @@ begin
   where id = v_order.id;
 
   return jsonb_build_object(
+    'id', v_order.id,
     'order_code', v_order.order_code,
     'created_at', v_order.created_at,
     'items', v_order.items,
@@ -394,8 +415,136 @@ begin
 end;
 $$;
 
+create or replace function public.place_order(
+  p_shop_id uuid,
+  p_customer_name text,
+  p_customer_phone text,
+  p_delivery_note text,
+  p_payment_method text,
+  p_voucher_code text,
+  p_items jsonb
+)
+returns jsonb
+language sql
+security definer
+set search_path = pg_catalog, public
+as $$
+  select public.place_order(
+    p_shop_id, p_customer_name, p_customer_phone, p_delivery_note,
+    p_payment_method, p_voucher_code, p_items, gen_random_uuid()
+  );
+$$;
+
+create or replace function public.update_order_status(p_order_id uuid, p_new_status text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_order public.orders%rowtype;
+  v_item jsonb;
+  v_variant public.product_variants%rowtype;
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then raise exception 'Order not found'; end if;
+  if not public.owns_shop(v_order.shop_id) and not public.is_super_admin()
+  then raise exception 'Not authorized'; end if;
+  if p_new_status not in ('confirmed','completed','cancelled') then raise exception 'Invalid status'; end if;
+
+  if v_order.status = 'pending' and p_new_status = 'confirmed' then
+    for v_item in select * from jsonb_array_elements(v_order.items)
+    loop
+      select * into v_variant from public.product_variants
+      where id = (v_item->>'variant_id')::uuid and shop_id = v_order.shop_id
+      for update;
+      if not found then raise exception 'Variant not found'; end if;
+      if v_variant.stock_qty is not null then
+        if v_variant.stock_qty < (v_item->>'quantity')::integer then raise exception 'Insufficient stock'; end if;
+        update public.product_variants
+        set stock_qty = stock_qty - (v_item->>'quantity')::integer,
+            in_stock = (stock_qty - (v_item->>'quantity')::integer) > 0
+        where id = v_variant.id;
+      end if;
+    end loop;
+  elsif v_order.status = 'confirmed' and p_new_status = 'cancelled' then
+    for v_item in select * from jsonb_array_elements(v_order.items)
+    loop
+      select * into v_variant from public.product_variants
+      where id = (v_item->>'variant_id')::uuid and shop_id = v_order.shop_id
+      for update;
+      if found and v_variant.stock_qty is not null then
+        update public.product_variants
+        set stock_qty = stock_qty + (v_item->>'quantity')::integer, in_stock = true
+        where id = v_variant.id;
+      end if;
+    end loop;
+  elsif v_order.status = 'pending' and p_new_status = 'cancelled' then
+    null;
+  elsif v_order.status = 'confirmed' and p_new_status = 'completed' then
+    null;
+  else
+    raise exception 'Invalid status transition';
+  end if;
+
+  update public.orders
+  set status = p_new_status::public.order_status,
+      cancelled_by = case when p_new_status = 'cancelled' then 'shop' else cancelled_by end,
+      cancelled_at = case when p_new_status = 'cancelled' then now() else cancelled_at end
+  where id = p_order_id;
+  return jsonb_build_object('order_id', p_order_id, 'status', p_new_status);
+end;
+$$;
+
+create or replace function public.get_customer_orders_by_tokens(p_shop_id uuid, p_tokens uuid[])
+returns jsonb language plpgsql security definer set search_path = pg_catalog, public as $$
+declare
+  v_orders jsonb;
+begin
+  if p_shop_id is null or p_tokens is null then return '[]'::jsonb; end if;
+  if cardinality(p_tokens) > 20 then raise exception 'At most 20 saved orders can be requested.'; end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', o.id, 'order_code', o.order_code, 'created_at', o.created_at, 'items', o.items,
+    'subtotal_amount', o.subtotal_amount, 'discount_amount', o.discount_amount,
+    'delivery_fee', o.delivery_fee, 'total_amount', o.total_amount, 'status', o.status,
+    'cancelled_by', o.cancelled_by, 'cancelled_at', o.cancelled_at
+  ) order by o.created_at desc), '[]'::jsonb)
+  into v_orders
+  from public.orders o
+  where o.shop_id = p_shop_id and o.cancel_token = any(p_tokens);
+  return v_orders;
+end;
+$$;
+
+create or replace function public.cancel_customer_order(p_order_id uuid, p_cancel_token uuid)
+returns jsonb language plpgsql security definer set search_path = pg_catalog, public as $$
+declare
+  v_order public.orders%rowtype;
+  v_cancelled_at timestamptz := now();
+begin
+  if p_order_id is null or p_cancel_token is null then
+    raise exception 'Order ID and cancellation token are required.';
+  end if;
+  select * into v_order from public.orders
+  where id = p_order_id and cancel_token = p_cancel_token
+  for update;
+  if not found then raise exception 'Order not found or cancellation token is invalid.'; end if;
+  if v_order.status <> 'pending' then raise exception 'Only pending orders can be cancelled by the customer.'; end if;
+
+  update public.orders
+  set status = 'cancelled', cancelled_by = 'customer', cancelled_at = v_cancelled_at
+  where id = p_order_id;
+  return jsonb_build_object('id', p_order_id, 'status', 'cancelled', 'cancelled_at', v_cancelled_at);
+end;
+$$;
+
 revoke all on function public.validate_voucher(uuid,text,numeric,text) from public;
 grant execute on function public.validate_voucher(uuid,text,numeric,text) to anon, authenticated;
+revoke all on function public.place_order(uuid,text,text,text,text,text,jsonb,uuid) from public;
+grant execute on function public.place_order(uuid,text,text,text,text,text,jsonb,uuid) to anon, authenticated;
+revoke all on function public.place_order(uuid,text,text,text,text,text,jsonb) from public;
 grant execute on function public.place_order(uuid,text,text,text,text,text,jsonb) to anon, authenticated;
+grant execute on function public.update_order_status(uuid,text) to authenticated;
+revoke all on function public.get_customer_orders_by_tokens(uuid,uuid[]) from public;
+grant execute on function public.get_customer_orders_by_tokens(uuid,uuid[]) to anon, authenticated;
+revoke all on function public.cancel_customer_order(uuid,uuid) from public;
+grant execute on function public.cancel_customer_order(uuid,uuid) to anon, authenticated;
 
 commit;

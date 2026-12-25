@@ -1,8 +1,9 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import {
   esc, formatINR, expandSearchTerm, customerFill, saveCustomerFill,
-  buildWhatsAppBill, buildUpiLink, toast, shopMonogram
+  buildWhatsAppBill, buildUpiLink, toast, shopMonogram, normalizeIndianWhatsAppPhone
 } from "./utils.js";
+import { getCuratedFoodImage } from "./foodImages.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#app");
@@ -97,14 +98,57 @@ function shopLogoMarkup(className = "shop-logo") {
     : `<span class="${className} logo-monogram" aria-label="${esc(shop.name)}">${esc(shopMonogram(shop.name))}</span>`;
 }
 
+function customerOrdersStorageKey() {
+  return `df_my_orders_${shop.slug}`;
+}
+
+function readSavedCustomerOrders(notify = false) {
+  try {
+    const raw = localStorage.getItem(customerOrdersStorageKey());
+    if (!raw) return [];
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved)) throw new Error("Saved orders are not in the expected format.");
+    return saved
+      .filter((entry) => entry && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(entry.id) &&
+        /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(entry.cancel_token))
+      .slice(0, 20);
+  } catch (error) {
+    if (notify) toast(error instanceof Error ? error.message : "Unable to read saved orders from this browser.", "error");
+    return [];
+  }
+}
+
+function saveCustomerOrder(orderId, cancelToken) {
+  try {
+    const saved = readSavedCustomerOrders();
+    const next = [{ id: orderId, cancel_token: cancelToken }, ...saved.filter((order) => order.id !== orderId)].slice(0, 20);
+    localStorage.setItem(customerOrdersStorageKey(), JSON.stringify(next));
+    updateMyOrdersButton(next.length);
+    return true;
+  } catch (error) {
+    toast(error instanceof Error ? `Order placed, but this browser could not save it: ${error.message}` : "Order placed, but this browser could not save it.", "error");
+    return false;
+  }
+}
+
+function updateMyOrdersButton(count = readSavedCustomerOrders().length) {
+  const badge = document.querySelector("#my-orders-count");
+  if (!badge) return;
+  badge.textContent = count ? String(count) : "";
+  badge.hidden = !count;
+  document.querySelector("#my-orders")?.setAttribute("aria-label", `My Orders${count ? `, ${count} saved` : ""}`);
+}
+
 function renderStore() {
   const categories = ["All", ...new Set(products.map((product) => product.category).filter(Boolean))];
+  const savedOrdersCount = readSavedCustomerOrders().length;
   app.innerHTML = `
     <header class="topbar">${shop.festive_banner ? `<div class="festive-banner"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>${esc(shop.festive_banner)}</div>` : ""}<div class="shop-head">
       <div class="shop-brand">${shopLogoMarkup("brand-icon shop-logo")}
       <div class="brand-copy"><strong>${esc(shop.name)}</strong>
-      <div class="shop-status-row"><span class="status-badge storefront-open"><i class="status-dot ${shop.is_open ? "open" : ""}"></i>${shop.is_open ? "Open" : "Closed"} • COD</span><span class="delivery-pill">Delivery fee · ask shop</span></div>
+      <div class="shop-status-row"><span class="status-badge storefront-open"><i class="status-dot ${shop.is_open ? "open" : ""}"></i>${shop.is_open ? "Open" : "Closed"} • COD</span><span class="delivery-pill">Delivery fee · ${Number(shop.delivery_fee || 0) > 0 ? formatINR(shop.delivery_fee) : "FREE"}</span></div>
       <small><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1116 0z"/><circle cx="12" cy="10" r="2.5"/></svg>${esc(shop.address || shop.shop_type || "Local Store")}</small></div></div>
+      <button class="my-orders-button" id="my-orders" type="button" aria-label="My Orders${savedOrdersCount ? `, ${savedOrdersCount} saved` : ""}"><span>My Orders</span><b id="my-orders-count" class="my-orders-count" ${savedOrdersCount ? "" : "hidden"}>${savedOrdersCount || ""}</b></button>
       <button class="header-cart" id="header-cart" type="button" aria-label="Open cart">
         <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 11.2a2 2 0 002 1.6h8.7a2 2 0 001.9-1.4L22 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
         <span>Cart</span><b id="header-cart-count" class="header-cart-count">0</b>
@@ -187,6 +231,8 @@ function renderProducts(list = getVisibleVariants()) {
     const inStock = isVariantInStock(variant);
     const low = inStock && variant.stock_qty != null && Number(variant.stock_qty) <= 5;
     const replacement = products.find((item) => item.id === product.replacement_product_id);
+    const curatedImage = getCuratedFoodImage(product.name, product.category);
+    const productImage = product.image_url || curatedImage;
     return `<article class="product-card ${!inStock ? "out-stock" : ""}" id="product-${esc(product.id)}">
       <div class="product-info">
         <div class="product-badges">${recent ? `<span class="badge new-badge">NEW</span>` : ""}${low ? `<span class="badge stock-badge">Only ${esc(variant.stock_qty)} left</span>` : ""}</div>
@@ -200,8 +246,8 @@ function renderProducts(list = getVisibleVariants()) {
           : `<span class="badge out-badge">Out of Stock</span>` : ""}
       </div>
       <div class="product-image-wrap">
-        <div class="product-image">${product.image_url
-          ? `<img src="${esc(product.image_url)}" alt="${esc(product.name)}" data-product-image="${esc(product.id)}" loading="lazy">`
+        <div class="product-image">${productImage
+          ? `<img src="${esc(productImage)}" alt="${esc(product.name)}" data-curated-image="${esc(curatedImage || "")}" data-product-image="${esc(product.id)}" loading="lazy">`
           : categoryPlaceholder(product)}</div>
         <div class="product-action-float">${inStock ? quantity
           ? `<div class="stepper"><button data-minus="${esc(variant.id)}" aria-label="Remove one ${esc(product.name)}">−</button><span>${quantity}</span><button data-plus="${esc(variant.id)}" aria-label="Add one ${esc(product.name)}">+</button></div>`
@@ -213,10 +259,20 @@ function renderProducts(list = getVisibleVariants()) {
 }
 
 function bindProductImageFallbacks(root) {
-  root.querySelectorAll("img[data-product-image]").forEach((image) => image.addEventListener("error", () => {
-    const product = products.find((item) => item.id === image.dataset.productImage);
-    if (product) image.replaceWith(categoryPlaceholder(product));
-  }, { once: true }));
+  root.querySelectorAll("img[data-product-image]").forEach((image) => {
+    if (image.dataset.productImageFallbackBound) return;
+    image.dataset.productImageFallbackBound = "true";
+    image.addEventListener("error", () => {
+      const curatedImage = image.dataset.curatedImage;
+      if (curatedImage && !image.dataset.curatedImageFailed && image.getAttribute("src") !== curatedImage) {
+        image.dataset.curatedImageFailed = "true";
+        image.src = curatedImage;
+        return;
+      }
+      const product = products.find((item) => item.id === image.dataset.productImage);
+      if (product) image.replaceWith(categoryPlaceholder(product));
+    });
+  });
 }
 
 function onSearch(event) {
@@ -304,6 +360,161 @@ function openSheet(content) {
 function closeSheet() {
   const backdrop = document.querySelector(".bottom-sheet-backdrop");
   if (backdrop) backdrop.style.display = "none";
+}
+
+function customerOrderItems(order) {
+  if (Array.isArray(order.items)) return order.items;
+  if (typeof order.items !== "string") return [];
+  try {
+    const items = JSON.parse(order.items);
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+function customerOrderStatus(order) {
+  if (order.status === "cancelled") {
+    const actor = order.cancelled_by === "customer" ? "Customer" : order.cancelled_by === "shop" ? "Shop" : null;
+    const cancelledTime = order.cancelled_at ? formatOrderPlacedTime(order.cancelled_at) : "";
+    return {
+      label: `${actor ? `Cancelled by ${actor}` : "Cancelled"}${cancelledTime ? ` • ${cancelledTime}` : ""}`,
+      className: "cancelled"
+    };
+  }
+  if (order.status === "completed") return { label: "Delivered", className: "completed" };
+  if (order.status === "confirmed") return { label: "Confirmed", className: "confirmed" };
+  return { label: "Pending", className: "pending" };
+}
+
+function openMyOrders() {
+  const savedOrders = readSavedCustomerOrders(true);
+  openSheet(`
+    <div class="sheet-head"><h3>My Orders</h3><button class="icon-btn sheet-close" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="customer-orders-list"><div class="skeleton"></div></div>`);
+  const target = document.querySelector("#customer-orders-list");
+  if (!savedOrders.length) {
+    target.innerHTML = `<div class="empty-state">No saved orders for this shop yet.</div>`;
+    return;
+  }
+  refreshCustomerOrders(target, savedOrders);
+}
+
+async function refreshCustomerOrders(target, savedOrders) {
+  target.innerHTML = `<div class="skeleton"></div>`;
+  let data;
+  let error;
+  try {
+    ({ data, error } = await supabase.rpc("get_customer_orders_by_tokens", {
+      p_shop_id: shop.id,
+      p_tokens: savedOrders.map((entry) => entry.cancel_token)
+    }));
+  } catch (requestError) {
+    target.innerHTML = `<p class="customer-orders-error">${esc(requestError instanceof Error ? requestError.message : "Unable to load saved orders.")}</p>`;
+    return;
+  }
+  if (error) {
+    target.innerHTML = `<p class="customer-orders-error">${esc(error.message)}</p>`;
+    return;
+  }
+  const orders = Array.isArray(data) ? data : data ? [data] : [];
+  if (!orders.length) {
+    target.innerHTML = `<div class="empty-state">No saved orders were found for this shop.</div>`;
+    return;
+  }
+  target.innerHTML = orders.map((order) => {
+    const status = customerOrderStatus(order);
+    const items = customerOrderItems(order);
+    const saved = savedOrders.find((entry) => entry.id === order.id);
+    const deliveryFee = Number(order.delivery_fee || 0);
+    return `<article class="customer-order-card" data-customer-order="${esc(order.id)}">
+      <header><div><strong>Order #${esc(order.order_code || String(order.id || "").slice(0, 8).toUpperCase())}</strong><time datetime="${esc(order.created_at || "")}">Placed ${esc(formatOrderPlacedTime(order.created_at))}</time></div><span class="customer-order-status status-${status.className}">${esc(status.label)}</span></header>
+      <ul class="customer-order-items">${items.map((item) => {
+        const quantity = Number(item.quantity ?? item.qty ?? 0);
+        const price = Number(item.price ?? item.unit_price ?? 0);
+        const lineTotal = item.line_total == null ? price * quantity : Number(item.line_total);
+        const name = String(item.name || item.product_name || "Item");
+        const variant = String(item.variant_label || item.variant || "");
+        return `<li><span>${esc(name)}${variant ? ` (${esc(variant)})` : ""} × ${esc(quantity)}</span><strong>${formatINR(lineTotal)}</strong></li>`;
+      }).join("")}</ul>
+      <div class="customer-order-totals">
+        <div><span>Subtotal</span><strong>${formatINR(order.subtotal_amount)}</strong></div>
+        ${Number(order.discount_amount || 0) > 0 ? `<div><span>Discount</span><strong>−${formatINR(order.discount_amount)}</strong></div>` : ""}
+        <div><span>Delivery Fee</span><strong>${deliveryFee > 0 ? formatINR(deliveryFee) : "FREE"}</strong></div>
+        <div class="customer-order-grand-total"><span>Grand Total</span><strong>${formatINR(order.total_amount)}</strong></div>
+      </div>
+      ${order.status === "confirmed" ? `<p class="customer-order-cancel-note">Confirmed by shop — call or WhatsApp the shop to cancel.${shop.whatsapp_number ? ` <a href="tel:+${esc(normalizeIndianWhatsAppPhone(shop.whatsapp_number))}">Call shop</a> · <a target="_blank" rel="noopener" href="https://wa.me/${esc(normalizeIndianWhatsAppPhone(shop.whatsapp_number))}?text=${encodeURIComponent(`Please help me cancel order ${order.order_code}.`)}">WhatsApp</a>` : ""}</p>` : ""}
+      <div class="customer-order-actions">
+        <button class="btn btn-outline" data-reorder="${esc(order.id)}" type="button">Reorder</button>
+        ${order.status === "pending" && saved ? `<button class="btn btn-danger" data-customer-cancel="${esc(order.id)}" type="button">Cancel Order</button>` : ""}
+      </div>
+    </article>`;
+  }).join("");
+
+  target.querySelectorAll("[data-reorder]").forEach((button) => {
+    const order = orders.find((item) => item.id === button.dataset.reorder);
+    button.addEventListener("click", () => order && reorderCustomerOrder(order));
+  });
+  target.querySelectorAll("[data-customer-cancel]").forEach((button) => {
+    const order = orders.find((item) => item.id === button.dataset.customerCancel);
+    const saved = savedOrders.find((item) => item.id === button.dataset.customerCancel);
+    button.addEventListener("click", async () => {
+      if (!order || !saved) return;
+      button.disabled = true;
+      let cancelError;
+      try {
+        ({ error: cancelError } = await supabase.rpc("cancel_customer_order", {
+          p_order_id: order.id,
+          p_cancel_token: saved.cancel_token
+        }));
+      } catch (requestError) {
+        toast(requestError instanceof Error ? requestError.message : "Unable to cancel this order.", "error");
+        button.disabled = false;
+        return;
+      }
+      if (cancelError) {
+        toast(cancelError.message, "error");
+        button.disabled = false;
+        return;
+      }
+      toast("Order cancelled");
+      await refreshCustomerOrders(target, savedOrders);
+    });
+  });
+}
+
+function reorderCustomerOrder(order) {
+  let added = 0;
+  let unavailable = 0;
+  for (const item of customerOrderItems(order)) {
+    const variant = variants.find((candidate) => candidate.id === item.variant_id);
+    const quantity = Number(item.quantity ?? item.qty);
+    if (!variant || !isVariantInStock(variant) || !Number.isInteger(quantity) || quantity < 1) {
+      unavailable++;
+      continue;
+    }
+    const current = cart[variant.id]?.quantity || 0;
+    const requested = current + quantity;
+    const next = variant.stock_qty == null ? requested : Math.min(requested, Number(variant.stock_qty));
+    if (next <= current) {
+      unavailable++;
+      continue;
+    }
+    if (next < requested) unavailable++;
+    cart[variant.id] = { variant, quantity: next };
+    selectedVariants[variant.product.id] = variant.id;
+    added++;
+  }
+  if (!added) return toast("None of the items in this order are currently available.", "error");
+  closeSheet();
+  const grid = document.querySelector("#product-grid");
+  if (grid) {
+    grid.innerHTML = renderProducts(searchQuery ? searchVariants(searchQuery) : getVisibleVariants());
+    bindProductImageFallbacks(grid);
+  }
+  renderCartBar();
+  if (unavailable) toast(`${unavailable} unavailable item(s) were skipped.`);
+  openCheckout();
 }
 
 function openCheckout() {
@@ -477,6 +688,7 @@ async function placeOrder(event) {
     variant_id: row.variant.id,
     quantity: row.quantity
   }));
+  const cancelToken = crypto.randomUUID();
   const handoffWindows = action === "save-bill" ? null : reserveHandoffWindows(method);
   const orderButtons = [...checkoutForm.querySelectorAll("[data-order-action]")];
   const orderButtonStates = new Map(orderButtons.map((button) => [button, button.disabled]));
@@ -491,7 +703,8 @@ async function placeOrder(event) {
     p_delivery_note: form.get("address"),
     p_payment_method: method,
     p_voucher_code: appliedVoucher?.code || null,
-    p_items: items
+    p_items: items,
+    p_cancel_token: cancelToken
   });
   if (error) {
     closeHandoffWindows(handoffWindows);
@@ -508,6 +721,9 @@ async function placeOrder(event) {
     } else toast(error.message, "error");
     return;
   }
+  const placedOrder = Array.isArray(data) ? data[0] : data;
+  if (placedOrder?.id) saveCustomerOrder(placedOrder.id, cancelToken);
+  else toast("Order placed, but this browser could not save its order details.", "error");
   const handoff = showReceipt(data);
   if (action === "save-bill") {
     window.setTimeout(() => window.print(), 0);
@@ -686,8 +902,12 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.addEventListener("click", (event) => {
-  const button = event.target.closest("#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump]");
+  const button = event.target.closest("#my-orders,#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump]");
   if (!button) return;
+  if (button.id === "my-orders") {
+    openMyOrders();
+    return;
+  }
   if (button.id === "header-cart" || button.id === "open-cart") {
     openCheckout();
     return;

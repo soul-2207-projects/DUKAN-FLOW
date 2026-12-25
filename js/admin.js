@@ -1,5 +1,6 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { esc, formatINR, uploadProductImage, uploadShopLogo as uploadShopLogoFile, toast, buildWhatsAppBill, buildUpiLink, shopMonogram } from "./utils.js";
+import { getCuratedFoodImage, resolveAutoProductImage } from "./foodImages.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#admin-app");
@@ -198,7 +199,9 @@ async function renderOrders(filter = "pending") {
   app.insertAdjacentHTML("beforeend", `<div class="filter-row">${statuses.map((status) => `<button class="chip order-filter ${filter === status ? "active" : ""}" data-filter="${status}"><span>${labels[status]}</span><span class="filter-count" data-count="${status}">—</span></button>`).join("")}</div><div id="order-list"><div class="skeleton"></div></div>`);
   app.querySelectorAll("[data-filter]").forEach((button) => button.addEventListener("click", () => renderOrders(button.dataset.filter)));
   const [orderResult, ...countResults] = await Promise.all([
-    supabase.from("orders").select("*").eq("shop_id", shop.id).eq("status", filter).order("created_at", { ascending: false }),
+    supabase.from("orders")
+      .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,payment_method,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
+      .eq("shop_id", shop.id).eq("status", filter).order("created_at", { ascending: false }),
     ...statuses.map((status) => supabase.from("orders").select("id", { count: "exact", head: true }).eq("shop_id", shop.id).eq("status", status))
   ]);
   const { data: orders, error } = orderResult;
@@ -218,16 +221,17 @@ async function renderOrders(filter = "pending") {
         </div>
         <small>${esc(order.status)}</small>
       </header>
+      ${order.status === "cancelled" ? `<div class="order-cancellation-banner"><strong>${order.cancelled_by === "customer" ? "Cancelled by Customer" : order.cancelled_by === "shop" ? "Cancelled by Shop" : "Cancelled"} • </strong><time>${esc(formatOrderDateTime(order.cancelled_at))}</time></div>` : ""}
       <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${esc(order.delivery_note)}</small></p>
       <p><strong>${esc(order.payment_method)}</strong></p>
       ${renderOrderBreakdown(order)}
-      <div class="order-actions">
+      ${order.status !== "cancelled" ? `<div class="order-actions">
         ${filter === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
         ${filter === "confirmed" ? `<button class="btn btn-primary" data-deliver>Mark Delivered & Paid</button>` : ""}
-        ${filter !== "completed" && filter !== "cancelled" ? `<button class="btn btn-danger" data-cancel>Cancel</button>` : ""}
+        ${filter === "pending" || filter === "confirmed" ? `<button class="btn btn-danger" data-cancel>Cancel Order</button>` : ""}
         <button class="btn btn-outline" data-print>Print / Share</button>
         <button class="btn btn-outline" data-block>Block Phone</button>
-      </div>
+      </div>` : ""}
     </article>`).join("") : `<div class="empty-state">No ${esc(filter)} orders</div>`;
   list.querySelectorAll("[data-order]").forEach((card) => {
     card.querySelector("[data-confirm]")?.addEventListener("click", () => changeOrder(card.dataset.order, "confirmed"));
@@ -295,7 +299,7 @@ function formatOrderDateTime(value) {
 async function changeOrder(id, status) {
   const { error } = await supabase.rpc("update_order_status", { p_order_id: id, p_new_status: status });
   if (error) return toast(error.message, "error");
-  toast(status === "completed" ? "Order delivered" : "Order updated");
+  toast(status === "completed" ? "Order delivered" : status === "cancelled" ? "Order cancelled" : "Order updated");
   renderOrders(status === "confirmed" ? "confirmed" : status === "completed" ? "completed" : "cancelled");
 }
 
@@ -307,11 +311,14 @@ async function blockPhone(orderId) {
 }
 
 async function renderProducts() {
-  head("Products", `<button class="btn btn-primary" id="add-product">Add Product</button>`);
+  head("Products", `<div class="admin-head-actions"><button class="btn btn-outline" id="auto-fill-missing-photos" type="button">Auto-Fill Missing Photos</button><button class="btn btn-primary" id="add-product">Add Product</button></div>`);
   app.insertAdjacentHTML("beforeend", `<div id="product-list"><div class="skeleton"></div></div>`);
   document.querySelector("#add-product").addEventListener("click", () => openProductForm());
   const { data: products, error } = await supabase.from("products").select("*, product_variants(*)").eq("shop_id", shop.id).order("created_at", { ascending: false });
   if (error) return toast(error.message, "error");
+  document.querySelector("#auto-fill-missing-photos").addEventListener("click", (event) => {
+    autoFillMissingProductPhotos(products || [], event.currentTarget);
+  });
   const list = document.querySelector("#product-list");
   list.innerHTML = products?.length ? `<div class="admin-product-grid">${products.map((product) => `
     <article class="admin-product-card" data-product-card="${esc(product.id)}">
@@ -371,6 +378,48 @@ async function renderProducts() {
     if (deleteError) return toast(deleteError.message, "error");
     toast("Product deleted"); renderProducts();
   }));
+}
+
+async function autoFillMissingProductPhotos(products, button) {
+  const missing = products.filter((product) => !String(product.image_url || "").trim());
+  if (!missing.length) return toast("All products already have photos.");
+
+  button.disabled = true;
+  let updated = 0;
+  let unresolved = 0;
+  const failures = [];
+  for (let offset = 0; offset < missing.length; offset += 4) {
+    const batch = missing.slice(offset, offset + 4);
+    button.textContent = `Finding photos… ${Math.min(offset + batch.length, missing.length)}/${missing.length}`;
+    await Promise.all(batch.map(async (product) => {
+      try {
+        const imageUrl = await resolveAutoProductImage(product.name, product.category);
+        if (!imageUrl) {
+          unresolved++;
+          return;
+        }
+        const { data, error } = await supabase.from("products")
+          .update({ image_url: imageUrl })
+          .eq("id", product.id)
+          .eq("shop_id", shop.id)
+          .or("image_url.is.null,image_url.eq.")
+          .select("id");
+        if (error) throw new Error(error.message);
+        if (data?.length) {
+          product.image_url = imageUrl;
+          updated++;
+        } else {
+          unresolved++;
+        }
+      } catch (error) {
+        failures.push(`${product.name}: ${error instanceof Error ? error.message : "Unable to save photo."}`);
+      }
+    }));
+  }
+  button.disabled = false;
+  button.textContent = "Auto-Fill Missing Photos";
+  toast(`Added photos to ${updated} product(s).${unresolved ? ` ${unresolved} skipped.` : ""}${failures.length ? ` ${failures.length} failed: ${failures[0]}` : ""}`, failures.length ? "error" : "success");
+  renderProducts();
 }
 
 function bindProductThumbnailFallbacks(root) {
@@ -448,6 +497,14 @@ async function openProductForm(existing = null) {
   const removePhotoBtn = productForm.querySelector("#product-remove-photo");
   const imageUrlInput = productForm.elements.image_url;
   const submitBtn = productForm.querySelector('button[type="submit"]');
+  const updateAutoPreview = () => {
+    if (imageUrlInput.value.trim()) return;
+    const previewUrl = getCuratedFoodImage(productForm.elements.name.value, productForm.elements.category.value);
+    previewBox.innerHTML = `<img src="${esc(previewUrl)}" alt="Product photo suggestion">`;
+    bindProductThumbnailFallbacks(previewBox);
+  };
+  productForm.elements.name.addEventListener("input", updateAutoPreview);
+  productForm.elements.category.addEventListener("input", updateAutoPreview);
 
   photoInput.addEventListener("change", async () => {
     const file = photoInput.files?.[0];
@@ -502,9 +559,16 @@ async function openProductForm(existing = null) {
   productForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const imageUrl = String(form.get("image_url") || "").trim() || null;
+    const name = String(form.get("name") || "").trim();
+    const category = String(form.get("category") || "").trim();
+    let imageUrl = String(form.get("image_url") || "").trim() || null;
+    if (!existing && !imageUrl) {
+      photoStatus.textContent = "Finding a matching photo…";
+      imageUrl = await resolveAutoProductImage(name, category);
+      if (imageUrl) imageUrlInput.value = imageUrl;
+    }
     const payload = {
-      shop_id: shop.id, name: form.get("name"), category: form.get("category"),
+      shop_id: shop.id, name, category,
       subcategory: form.get("subcategory"), search_tags: form.get("tags"),
       replacement_product_id: form.get("replacement") || null, image_url: imageUrl
     };
@@ -623,8 +687,9 @@ async function importCsv(event) {
     if (row.length < 7) continue;
     const [name, category, subcategory, tags, label, price, stock, imageUrl] = row.map((value) => value.trim());
     if (!name) continue;
+    const resolvedImageUrl = imageUrl || await resolveAutoProductImage(name, category);
     const { data: product, error: productError } = await supabase.from("products").insert({
-      shop_id: shop.id, name, category, subcategory, search_tags: tags, image_url: imageUrl || null
+      shop_id: shop.id, name, category, subcategory, search_tags: tags, image_url: resolvedImageUrl || null
     }).select("id").single();
     if (productError) return toast(productError.message, "error");
     const { error: variantError } = await supabase.from("product_variants").insert({
