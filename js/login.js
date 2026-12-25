@@ -3,7 +3,6 @@ import { toast } from "./utils.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const loginForm = document.querySelector("#login-form");
-const signupForm = document.querySelector("#signup-form");
 const authMessage = document.querySelector("#auth-message");
 const loginView = document.querySelector("#login-view");
 const resetView = document.querySelector("#reset-view");
@@ -12,13 +11,7 @@ const resetMessage = document.querySelector("#reset-message");
 const recoveryView = document.querySelector("#recovery-view");
 const recoveryForm = document.querySelector("#recovery-form");
 const recoveryMessage = document.querySelector("#recovery-message");
-const activationView = document.querySelector("#activation-view");
-const activationVerifyForm = document.querySelector("#activation-verify-form");
-const activationVerifyMessage = document.querySelector("#activation-verify-message");
-const activationAccountMessage = document.querySelector("#activation-account-message");
-const authFooter = document.querySelector("#auth-footer");
 let recoveryMode = hasRecoveryMarker();
-let verifiedActivation = null;
 const pausedAccountMessage = "Your shop account is currently paused. Please renew your subscription to reactivate access.";
 
 supabase.auth.onAuthStateChange((event) => {
@@ -29,8 +22,6 @@ function showAuthView(view) {
   loginView.hidden = view !== "login";
   resetView.hidden = view !== "reset";
   recoveryView.hidden = view !== "recovery";
-  activationView.hidden = view !== "activation";
-  authFooter.hidden = view !== "login";
   authMessage.textContent = "";
   authMessage.classList.remove("error-box");
 }
@@ -61,30 +52,8 @@ function showRecoveryView() {
   recoveryForm.elements.password.focus();
 }
 
-function showActivationView() {
-  verifiedActivation = null;
-  activationVerifyForm.hidden = false;
-  signupForm.hidden = true;
-  activationVerifyMessage.textContent = "";
-  activationAccountMessage.textContent = "";
-  showAuthView("activation");
-  activationVerifyForm.elements.email.focus();
-}
-
 document.querySelector("#forgot-password").addEventListener("click", showResetView);
 document.querySelector("#reset-back").addEventListener("click", () => showAuthView("login"));
-document.querySelector("#open-activation").addEventListener("click", showActivationView);
-document.querySelector("#activation-back").addEventListener("click", () => showAuthView("login"));
-document.querySelector("#activation-edit").addEventListener("click", () => {
-  verifiedActivation = null;
-  activationVerifyForm.hidden = false;
-  signupForm.hidden = true;
-  activationAccountMessage.textContent = "";
-  activationVerifyForm.elements.email.focus();
-});
-activationVerifyForm.elements.pin.addEventListener("input", (event) => {
-  event.currentTarget.value = event.currentTarget.value.replace(/\D/g, "").slice(0, 6);
-});
 
 document.querySelector("#toggle-login-password").addEventListener("click", (event) => {
   const button = event.currentTarget;
@@ -133,7 +102,7 @@ loginForm.addEventListener("submit", async (event) => {
   try {
     const form = new FormData(loginForm);
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: String(form.get("email")).trim(),
+      email: String(form.get("email")).trim().toLowerCase(),
       password: String(form.get("password"))
     });
     if (error) throw error;
@@ -146,101 +115,6 @@ loginForm.addEventListener("submit", async (event) => {
   } finally {
     button.disabled = false;
     button.textContent = "Login";
-  }
-});
-
-activationVerifyForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const button = activationVerifyForm.querySelector('button[type="submit"]');
-  const values = new FormData(activationVerifyForm);
-  const email = String(values.get("email")).trim().toLowerCase();
-  const pin = String(values.get("pin")).trim();
-  button.disabled = true;
-  button.textContent = "Verifying...";
-  activationVerifyMessage.classList.remove("success");
-  activationVerifyMessage.textContent = "";
-  try {
-    const { data, error } = await supabase.rpc("verify_shop_activation_pin", {
-      p_email: email,
-      p_pin: pin
-    });
-    if (error) throw error;
-    const result = Array.isArray(data) ? data[0] : data;
-    if (!result?.valid) {
-      throw new Error(result?.reason || "Email and activation PIN do not match. Check both and try again.");
-    }
-    if (!result.activation_token || !result.shop_name) {
-      throw new Error("PIN verification did not return the required shop activation details.");
-    }
-    verifiedActivation = {
-      email,
-      shopName: result.shop_name,
-      activationToken: result.activation_token
-    };
-    document.querySelector("#verified-shop-name").textContent = result.shop_name;
-    activationVerifyForm.hidden = true;
-    signupForm.hidden = false;
-    activationAccountMessage.textContent = "";
-    signupForm.elements.full_name.focus();
-  } catch (error) {
-    activationVerifyMessage.textContent = error instanceof Error
-      ? error.message
-      : "Unable to verify this activation PIN.";
-  } finally {
-    button.disabled = false;
-    button.textContent = "Verify PIN";
-  }
-});
-
-signupForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const button = signupForm.querySelector('button[type="submit"]');
-  const values = new FormData(signupForm);
-  const ownerName = String(values.get("full_name")).trim();
-  const password = String(values.get("password"));
-  activationAccountMessage.classList.remove("success");
-  activationAccountMessage.textContent = "";
-  if (!verifiedActivation) {
-    activationAccountMessage.textContent = "Verify your shop PIN before creating an account.";
-    signupForm.hidden = true;
-    activationVerifyForm.hidden = false;
-    return;
-  }
-  button.disabled = true;
-  button.textContent = "Activating...";
-  try {
-    const { data, error } = await supabase.auth.signUp({
-      email: verifiedActivation.email,
-      password,
-      options: { data: { full_name: ownerName, activation_token: verifiedActivation.activationToken } }
-    });
-    if (error) throw error;
-    if (!data.user) throw new Error("Account creation did not return a user.");
-    if (data.session) {
-      await redirectForUser(data.user);
-      return;
-    }
-    const { data: loginData, error: loginError } = await supabase.auth.signInWithPassword({
-      email: verifiedActivation.email,
-      password
-    });
-    if (loginError) {
-      if (loginError.code === "email_not_confirmed" || /email not confirmed/i.test(loginError.message)) {
-        activationAccountMessage.textContent = "Account created. Check your email for a confirmation link, then return here to log in.";
-        return;
-      }
-      throw loginError;
-    }
-    if (!loginData.user) throw new Error("Account created, but automatic sign-in did not return a user.");
-    await redirectForUser(loginData.user);
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : "Unable to activate this shop.";
-    activationAccountMessage.textContent = /already registered|user_already_exists/i.test(errorMessage)
-      ? "An account already exists for this email. Please use Sign In or Forgot Password."
-      : errorMessage;
-  } finally {
-    button.disabled = false;
-    button.textContent = "Activate Shop";
   }
 });
 

@@ -29,6 +29,7 @@ create table public.shops (
   subscription_status public.subscription_status not null default 'trial',
   subscription_ends_at timestamptz,
   monthly_fee numeric(12,2) not null default 500 check (monthly_fee >= 0),
+  delivery_fee numeric(12,2) not null default 0 check (delivery_fee >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -72,6 +73,7 @@ create table public.orders (
   items jsonb not null,
   subtotal_amount numeric(12,2) not null,
   discount_amount numeric(12,2) not null default 0,
+  delivery_fee numeric(12,2) not null default 0 check (delivery_fee >= 0),
   total_amount numeric(12,2) not null,
   voucher_code text,
   loyalty_progress integer not null default 0,
@@ -282,6 +284,7 @@ declare
   v_quantity integer;
   v_subtotal numeric(12,2) := 0;
   v_discount numeric(12,2) := 0;
+  v_delivery_fee numeric(12,2) := 0;
   v_total numeric(12,2);
   v_voucher public.vouchers%rowtype;
   v_order public.orders%rowtype;
@@ -299,6 +302,7 @@ begin
   for update;
   if not found then raise exception 'Shop is unavailable'; end if;
   if not v_shop.is_open then raise exception 'Shop is currently closed'; end if;
+  v_delivery_fee := greatest(0, coalesce(v_shop.delivery_fee, 0));
 
   if exists (select 1 from public.blocked_phones where shop_id = p_shop_id and phone = p_customer_phone)
   then raise exception 'This phone number is blocked'; end if;
@@ -346,15 +350,15 @@ begin
     end if;
   end if;
 
-  v_total := v_subtotal - v_discount;
+  v_total := greatest(0, v_subtotal - v_discount) + v_delivery_fee;
   v_order_code := 'DF-' || upper(substr(replace(gen_random_uuid()::text,'-',''),1,8));
 
   insert into public.orders(
     shop_id, order_code, customer_name, customer_phone, delivery_note,
-    payment_method, status, items, subtotal_amount, discount_amount, total_amount, voucher_code
+    payment_method, status, items, subtotal_amount, discount_amount, delivery_fee, total_amount, voucher_code
   ) values (
     p_shop_id, v_order_code, p_customer_name, p_customer_phone, p_delivery_note,
-    p_payment_method, 'pending', v_items, v_subtotal, v_discount, v_total, p_voucher_code
+    p_payment_method, 'pending', v_items, v_subtotal, v_discount, v_delivery_fee, v_total, p_voucher_code
   ) returning * into v_order;
 
   select coalesce(sum(total_amount),0), count(*) into v_loyalty_spend, v_loyalty_orders
@@ -366,8 +370,12 @@ begin
 
   return jsonb_build_object(
     'order_code', v_order.order_code,
+    'created_at', v_order.created_at,
+    'items', v_order.items,
     'total_amount', v_total,
     'discount_amount', v_discount,
+    'delivery_fee', v_delivery_fee,
+    'subtotal_amount', v_subtotal,
     'payment_method', p_payment_method,
     'loyalty_progress', least(100, round((v_loyalty_spend / nullif(greatest(v_loyalty_spend,500),0)) * 100)::int),
     'loyalty_orders', v_loyalty_orders

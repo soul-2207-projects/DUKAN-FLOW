@@ -57,7 +57,7 @@ async function loadShop() {
   app.innerHTML = `<main class="store-main"><div class="skeleton"></div></main>`;
   const { data, error } = await supabase
     .from("shops")
-    .select("id,name,slug,shop_type,whatsapp_number,upi_id,online_payment_enabled,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner")
+    .select("id,name,slug,shop_type,whatsapp_number,upi_id,online_payment_enabled,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner,delivery_fee")
     .eq("slug", slug)
     .maybeSingle();
   if (error || !data) return renderShopUnavailable();
@@ -314,6 +314,7 @@ function openCheckoutWithValues(customer) {
   appliedVoucher = null;
   const rows = Object.values(cart);
   const subtotal = rows.reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0);
+  const deliveryFee = Number(shop.delivery_fee || 0);
   openSheet(`
     <div class="sheet-head"><h3>Checkout</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     ${rows.length ? rows.map((row) => `<div class="cart-row checkout-cart-row"><div><strong>${esc(row.variant.product.name)}</strong><small>${esc(row.variant.label)} · ${formatINR(row.variant.price)}</small></div><div class="checkout-cart-controls"><button type="button" data-cart-minus="${esc(row.variant.id)}" aria-label="Remove one">−</button><span>${row.quantity}</span><button type="button" data-cart-plus="${esc(row.variant.id)}" aria-label="Add one">+</button></div><strong>${formatINR(row.quantity * row.variant.price)}</strong></div>`).join("") : `<p class="empty-cart-message">Your cart is empty. Add an item to continue.</p>`}
@@ -329,7 +330,8 @@ function openCheckoutWithValues(customer) {
       <div class="checkout-summary" aria-live="polite">
         <div class="checkout-summary-row"><span>Subtotal</span><strong id="checkout-subtotal">${formatINR(subtotal)}</strong></div>
         <div class="checkout-summary-row checkout-discount-row" id="checkout-discount-row" hidden><span>Voucher Discount</span><strong id="checkout-discount">−${formatINR(0)}</strong></div>
-        <div class="checkout-summary-row checkout-final-row"><strong>Final Total</strong><strong id="checkout-final-total">${formatINR(subtotal)}</strong></div>
+        <div class="checkout-summary-row"><span>Delivery Fee</span><strong id="checkout-delivery-fee">${deliveryFee > 0 ? formatINR(deliveryFee) : "FREE"}</strong></div>
+        <div class="checkout-summary-row checkout-final-row"><strong>Grand Total</strong><strong id="checkout-final-total">${formatINR(Math.max(0, subtotal) + deliveryFee)}</strong></div>
       </div>
       <div class="checkout-actions">
         ${shop.online_payment_enabled === true ? `<button class="btn btn-primary btn-wide" type="submit" data-order-action="upi-whatsapp" ${rows.length && shop.upi_id ? "" : "disabled"}>${shop.upi_id ? "Pay Online (UPI) &amp; Share on WhatsApp" : "Online payment unavailable"}</button>` : ""}
@@ -381,14 +383,18 @@ function setVoucherMessage(message, type = "") {
 
 function updateCheckoutSummary(subtotal = checkoutSubtotal()) {
   const discount = appliedVoucher ? Number(appliedVoucher.discount_amount) : 0;
+  const deliveryFee = Number(shop.delivery_fee || 0);
   const discountRow = document.querySelector("#checkout-discount-row");
   const discountAmount = document.querySelector("#checkout-discount");
+  const deliveryFeeAmount = document.querySelector("#checkout-delivery-fee");
   const finalTotal = document.querySelector("#checkout-final-total");
   const removeButton = document.querySelector("#remove-voucher");
-  if (!discountRow || !discountAmount || !finalTotal || !removeButton) return;
+  if (!discountRow || !discountAmount || !deliveryFeeAmount || !finalTotal || !removeButton) return;
   discountRow.hidden = !appliedVoucher;
   discountAmount.textContent = `−${formatINR(discount)}`;
-  finalTotal.textContent = formatINR(Math.max(0, subtotal - discount));
+  deliveryFeeAmount.textContent = deliveryFee > 0 ? formatINR(deliveryFee) : "FREE";
+  const grandTotal = Math.max(0, subtotal - discount) + deliveryFee;
+  finalTotal.textContent = formatINR(grandTotal);
   removeButton.hidden = !appliedVoucher;
 }
 
@@ -551,29 +557,46 @@ function showReceipt(result) {
   receiptHandoffWentHidden = false;
   const receipt = Array.isArray(result) ? result[0] : result;
   const rows = Object.values(cart);
-  const subtotal = Number(receipt.subtotal_amount ?? rows.reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0));
+  const orderItems = Array.isArray(receipt.items) && receipt.items.length
+    ? receipt.items.map((item) => ({
+      name: String(item.name || "Item"),
+      variant: String(item.variant_label || ""),
+      quantity: Number(item.quantity || 0),
+      price: Number(item.price || 0)
+    }))
+    : rows.map((row) => ({
+      name: row.variant.product.name,
+      variant: row.variant.label,
+      quantity: row.quantity,
+      price: Number(row.variant.price)
+    }));
+  const subtotal = Number(receipt.subtotal_amount ?? orderItems.reduce((sum, item) => sum + item.quantity * item.price, 0));
   const discount = Number(receipt.discount_amount || 0);
-  const total = Number(receipt.total_amount || 0);
+  const deliveryFee = Number(receipt.delivery_fee ?? shop.delivery_fee ?? 0);
+  const total = Number(receipt.total_amount ?? (Math.max(0, subtotal - discount) + deliveryFee));
   const voucherCode = receipt.voucher_code || appliedVoucher?.code || "";
   const method = receipt.payment_method || "COD";
+  const orderTime = formatOrderPlacedTime(receipt.created_at);
   const progress = Math.min(100, Number(receipt.loyalty_progress || 0));
   const upiLink = buildUpiLink(shop.upi_id, shop.name, total, receipt.order_code);
   const whatsappUrl = buildWhatsAppBill(
     shop.whatsapp_number,
     shop.name,
     receipt.order_code,
-    rows.map((row) => ({ name: row.variant.product.name, quantity: row.quantity, price: row.variant.price })),
+    orderItems,
     total,
-    { subtotal, discount, voucherCode }
+    { subtotal, discount, deliveryFee, voucherCode, orderTime }
   );
   openSheet(`
     <div class="receipt">
       <div class="sheet-head"><h3>Customer Digital Bill</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div class="receipt-branding">${shopLogoMarkup("receipt-shop-logo")}<div><strong>${esc(shop.name)}</strong><small>${esc(receipt.order_code)}</small></div></div>
-      ${rows.map((row) => `<div class="receipt-line"><span>${esc(row.variant.product.name)} × ${row.quantity}</span><strong>${formatINR(row.variant.price * row.quantity)}</strong></div>`).join("")}
+      <div class="receipt-line"><span>Order Time</span><strong>${esc(orderTime)}</strong></div>
+      ${orderItems.map((item) => `<div class="receipt-line"><span>${esc(item.name)}${item.variant ? ` (${esc(item.variant)})` : ""} × ${item.quantity}</span><strong>${formatINR(item.price * item.quantity)}</strong></div>`).join("")}
       <div class="receipt-line"><span>Subtotal</span><strong>${formatINR(subtotal)}</strong></div>
       ${discount ? `<div class="receipt-line"><span>Voucher Discount${voucherCode ? ` · ${esc(voucherCode)}` : ""}</span><strong>−${formatINR(discount)}</strong></div>` : ""}
-      <div class="receipt-line"><strong>Final Payable</strong><strong>${formatINR(total)}</strong></div>
+      <div class="receipt-line"><span>Delivery Fee</span><strong>${deliveryFee > 0 ? formatINR(deliveryFee) : "FREE"}</strong></div>
+      <div class="receipt-line"><strong>Grand Total</strong><strong>${formatINR(total)}</strong></div>
       <small>Payment: ${esc(method)}</small>
       <div class="milestone"><span style="width:${progress}%"></span></div>
       <small>Customer milestone progress</small>
@@ -592,6 +615,20 @@ function showReceipt(result) {
   resetStorefrontAfterOrder();
   appliedVoucher = null;
   return { upiLink, whatsappUrl };
+}
+
+function formatOrderPlacedTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Kolkata"
+  });
 }
 
 function resetStorefrontAfterOrder() {

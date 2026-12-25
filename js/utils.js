@@ -174,22 +174,25 @@ export function normalizeIndianWhatsAppPhone(raw) {
 
 export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summary = null) {
   const normalizedPhone = normalizeIndianWhatsAppPhone(phone);
+  const subtotal = Number(summary?.subtotal ?? items.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0));
+  const discount = Number(summary?.discount || 0);
+  const deliveryFee = Number(summary?.deliveryFee || 0);
   const message = [
     `*${shopName}*`,
-    `Order: ${orderCode}`,
+    `Order ID / Code: ${orderCode}`,
+    `Order Time: ${summary?.orderTime || "—"}`,
     "",
-    ...items.map((item) => `${item.quantity} x ${item.name} - ${formatINR(item.price * item.quantity)}`)
+    ...items.map((item) => `${item.name}${item.variant ? ` (${item.variant})` : ""} × ${item.quantity} - ${formatINR(item.price * item.quantity)}`)
   ].join("\n");
-  const summaryLines = summary
-    ? [
-        "",
-        `Subtotal: ${formatINR(summary.subtotal)}`,
-        ...(Number(summary.discount) > 0
-          ? [`Voucher${summary.voucherCode ? ` ${summary.voucherCode}` : ""}: -${formatINR(summary.discount)}`]
-          : []),
-        `*Final Total: ${formatINR(total)}*`
-      ]
-    : ["", `*Total: ${formatINR(total)}*`];
+  const summaryLines = [
+    "",
+    `Subtotal: ${formatINR(subtotal)}`,
+    ...(discount > 0
+      ? [`Discount: -${formatINR(discount)}${summary?.voucherCode ? ` (${summary.voucherCode})` : ""}`]
+      : []),
+    `Delivery Fee: ${deliveryFee > 0 ? formatINR(deliveryFee) : "FREE"}`,
+    `*Grand Total: ${formatINR(total)}*`
+  ];
   const billMessage = `${message}${summaryLines.length ? `\n${summaryLines.join("\n")}` : ""}`;
   return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(billMessage)}`;
 }

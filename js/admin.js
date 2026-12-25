@@ -6,6 +6,7 @@ const app = document.querySelector("#admin-app");
 const nav = document.querySelector("#admin-nav");
 let user, shop, activeTab = "orders";
 let ownedShops = [];
+const starterPasswordNoticeKey = "dukanflow_starter_password_notice_dismissed";
 
 const tabs = [
   ["orders", "Orders", `<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>`],
@@ -25,6 +26,7 @@ const shopThemes = [
 ];
 
 async function init() {
+  initializeStarterPasswordNotice();
   document.querySelector("#admin-logout").addEventListener("click", logout);
   document.querySelector("#admin-shop-switch").addEventListener("change", (event) => {
     const nextShop = ownedShops.find((item) => item.id === event.currentTarget.value);
@@ -167,16 +169,16 @@ function renderOrderBreakdown(order) {
   const subtotal = orderAmount(order.subtotal_amount ?? order.subtotal, itemSubtotal);
   const deliveryFee = orderAmount(order.delivery_fee ?? order.delivery_amount, 0);
   const discount = orderAmount(order.discount_amount ?? order.voucher_discount, 0);
-  const finalTotal = orderAmount(order.total_amount ?? order.final_total, subtotal + deliveryFee - discount);
+  const finalTotal = orderAmount(order.total_amount ?? order.final_total, Math.max(0, subtotal - discount) + deliveryFee);
 
   return `<section class="order-breakdown" aria-label="Ordered items and total">
     <h3>Ordered Items</h3>
     ${lines.length ? `<ul class="order-items-list">${lines.map((item) => `<li><span>${esc(item.name)} <b>× ${esc(item.quantity)}</b></span><strong>— ${formatINR(item.lineTotal)}</strong></li>`).join("")}</ul>` : `<p class="order-items-empty">Item details unavailable.</p>`}
     <div class="order-total-lines">
       <div><span>Subtotal</span><strong>${formatINR(subtotal)}</strong></div>
-      ${deliveryFee > 0 ? `<div><span>Delivery Fee</span><strong>${formatINR(deliveryFee)}</strong></div>` : ""}
+      <div><span>Delivery Fee</span><strong>${deliveryFee > 0 ? formatINR(deliveryFee) : "FREE"}</strong></div>
       ${discount > 0 ? `<div class="order-discount-line"><span>Voucher Discount</span><strong>− ${formatINR(discount)}</strong></div>` : ""}
-      <div class="order-final-line"><span>Final Total</span><strong>${formatINR(finalTotal)}</strong></div>
+      <div class="order-final-line"><span>Grand Total</span><strong>${formatINR(finalTotal)}</strong></div>
     </div>
   </section>`;
 }
@@ -208,7 +210,14 @@ async function renderOrders(filter = "pending") {
   const list = document.querySelector("#order-list");
   list.innerHTML = (orders || []).length ? orders.map((order) => `
     <article class="order-card" data-order="${esc(order.id)}">
-      <header><strong>${esc(order.customer_name)}</strong><small>${esc(order.status)}</small></header>
+      <header>
+        <div class="order-heading">
+          <strong class="order-code">Order #${esc(orderDisplayCode(order))}</strong>
+          <time class="order-placed-at" datetime="${esc(order.created_at || "")}">Placed ${esc(formatOrderDateTime(order.created_at))}</time>
+          <strong>${esc(order.customer_name)}</strong>
+        </div>
+        <small>${esc(order.status)}</small>
+      </header>
       <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${esc(order.delivery_note)}</small></p>
       <p><strong>${esc(order.payment_method)}</strong></p>
       ${renderOrderBreakdown(order)}
@@ -234,11 +243,13 @@ async function renderOrders(filter = "pending") {
 
 function printDeliverySlip(order) {
   const storeUrl = `${location.origin}${location.pathname.replace("admin.html","")}index.html?shop=${encodeURIComponent(shop.slug)}`;
+  const orderCode = orderDisplayCode(order);
+  const orderTime = formatOrderDateTime(order.created_at);
   const slip = document.createElement("div");
   slip.className = "print-slip";
   slip.innerHTML = `
     <div class="receipt-branding">${shopLogoMarkup("receipt-shop-logo")}<h2>${esc(shop.name)}</h2></div>
-    <strong>Delivery Slip · ${esc(order.order_code)}</strong>
+    <div class="delivery-order-meta"><strong>Order #${esc(orderCode)}</strong><time datetime="${esc(order.created_at || "")}">Placed ${esc(orderTime)}</time></div>
     <p><strong>Customer:</strong> ${esc(order.customer_name)}<br><strong>Phone:</strong> ${esc(order.customer_phone)}<br><strong>Address:</strong> ${esc(order.delivery_note)}</p>
     ${renderOrderBreakdown(order)}
     ${order.payment_method === "COD" ? `<h3>COD Amount Due: ${formatINR(order.total_amount)}</h3>` : "<p>Paid via UPI</p>"}
@@ -256,11 +267,29 @@ function printDeliverySlip(order) {
     bindLogoFallbacks(slip);
   }
   slip.querySelector("#delivery-whatsapp").addEventListener("click", () => {
-    const details = `${shop.name} Delivery\nOrder ${order.order_code}\n${order.customer_name}\n${order.customer_phone}\n${order.delivery_note}\nCOD: ${formatINR(order.total_amount)}`;
+    const details = `${shop.name} Delivery\nOrder #${orderCode}\nPlaced ${orderTime}\n${order.customer_name}\n${order.customer_phone}\n${order.delivery_note}\nCOD: ${formatINR(order.total_amount)}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(details)}`, "_blank");
   });
   window.print();
   setTimeout(() => slip.remove(), 500);
+}
+
+function orderDisplayCode(order) {
+  return String(order.order_code || order.bill_number || String(order.id || "").slice(0, 8).toUpperCase() || "—");
+}
+
+function formatOrderDateTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Kolkata"
+  });
 }
 
 async function changeOrder(id, status) {
@@ -806,12 +835,26 @@ function renderProfile() {
       <label>Shop Type<input name="shop_type" value="${esc(shop.shop_type || "")}"></label>
       <label>WhatsApp Number<input name="whatsapp" value="${esc(shop.whatsapp_number || "")}" pattern="[0-9]{10,12}"></label>
       <label>UPI ID<input name="upi" value="${esc(shop.upi_id || "")}"></label>
+      <div class="delivery-fee-setting">
+        <strong>Delivery Fee</strong>
+        <label for="shop-delivery-fee">Delivery Fee (₹)<input id="shop-delivery-fee" name="delivery_fee" type="number" min="0" step="1" value="${esc(shop.delivery_fee ?? 0)}" required></label>
+        <small>Set 0 for Free Delivery</small>
+      </div>
       <label>Address<textarea name="address">${esc(shop.address || "")}</textarea></label>
       <label>Open / Closed<select name="is_open"><option value="true" ${shop.is_open ? "selected" : ""}>Open</option><option value="false" ${!shop.is_open ? "selected" : ""}>Closed</option></select></label>
       ${themeChooserMarkup(shop.theme_key)}
       <label class="theme-banner-field">Festive Banner<input name="festive_banner" value="${esc(shop.festive_banner || "")}" maxlength="120" placeholder="e.g. Diwali special — free delivery today"></label>
       <button class="btn btn-primary" type="submit">Save Profile</button>
     </form>
+    <section class="panel-card profile-password-panel">
+      <h3>Change My Password</h3>
+      <p>Choose a private password for your account. This change takes effect immediately.</p>
+      <form id="shop-password-form" class="form-grid">
+        <label>New Password<input type="password" name="password" required minlength="6" autocomplete="new-password"></label>
+        <label>Confirm Password<input type="password" name="confirm_password" required minlength="6" autocomplete="new-password"></label>
+        <button class="btn btn-primary" type="submit">Update Password</button>
+      </form>
+    </section>
     <div class="panel-card" id="blocked-list"><h3>Blocked Phones</h3></div>`);
   new QRCode(document.querySelector("#counter-qr"), { text: storeUrl, width: 220, height: 220 });
   bindThemeChooser(document.querySelector("#shop-profile"));
@@ -827,26 +870,82 @@ function renderProfile() {
   });
   document.querySelector("#shop-logo-file").addEventListener("change", uploadShopLogo);
   document.querySelector("#remove-shop-logo").addEventListener("click", removeShopLogo);
+  document.querySelector("#shop-password-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const values = new FormData(formElement);
+    const password = String(values.get("password"));
+    if (password !== String(values.get("confirm_password"))) {
+      return toast("Passwords do not match.", "error");
+    }
+    const button = formElement.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw new Error(error.message);
+      formElement.reset();
+      const noticeSaved = dismissStarterPasswordNotice();
+      toast(noticeSaved
+        ? "Password updated successfully"
+        : "Password updated. The reminder may reappear after reload because browser storage is unavailable.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Unable to update password.", "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
   document.querySelector("#shop-profile").addEventListener("submit", async (event) => {
     event.preventEvent?.();
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const deliveryFee = Number(form.get("delivery_fee"));
+    if (!Number.isInteger(deliveryFee) || deliveryFee < 0) {
+      return toast("Delivery fee must be a whole number of ₹0 or more.", "error");
+    }
     const payload = {
       name: form.get("name"),
       shop_type: form.get("shop_type"),
       whatsapp_number: form.get("whatsapp"),
       upi_id: form.get("upi"),
+      delivery_fee: deliveryFee,
       address: form.get("address"),
       is_open: form.get("is_open") === "true",
       theme_key: form.get("theme_key"),
       festive_banner: String(form.get("festive_banner") || "").trim() || null
     };
     const { error } = await supabase.from("shops").update(payload).eq("id", shop.id);
-    if (error) toast(error.message, "error"); else { shop = { ...shop, ...payload }; toast("Profile updated"); renderProfile(); }
+    if (error) toast(error.message, "error"); else { shop = { ...shop, ...payload }; toast("Profile and delivery fee updated"); renderProfile(); }
   });
   supabase.from("blocked_phones").select("phone").eq("shop_id", shop.id).then(({ data }) => {
     document.querySelector("#blocked-list").insertAdjacentHTML("beforeend", (data || []).map((row) => `<p>${esc(row.phone)}</p>`).join("") || "<p>None</p>");
   });
+}
+
+function initializeStarterPasswordNotice() {
+  const notice = document.querySelector("#starter-password-notice");
+  if (!notice) return;
+  try {
+    notice.hidden = localStorage.getItem(starterPasswordNoticeKey) === "1";
+  } catch {
+    notice.hidden = false;
+  }
+  notice.querySelector("#dismiss-starter-password-notice").addEventListener("click", () => {
+    if (!dismissStarterPasswordNotice()) {
+      toast("Reminder dismissed for this session only; browser storage is unavailable.", "error");
+    }
+  });
+}
+
+function dismissStarterPasswordNotice() {
+  const notice = document.querySelector("#starter-password-notice");
+  if (!notice) return true;
+  notice.hidden = true;
+  try {
+    localStorage.setItem(starterPasswordNoticeKey, "1");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function themeChooserMarkup(currentTheme = "zomato-coral") {

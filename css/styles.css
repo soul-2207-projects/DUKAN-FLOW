@@ -308,6 +308,7 @@ a{color:inherit}
 .auth-link-row{display:flex;justify-content:flex-end;margin-top:-5px}
 .auth-text-button{border:0;background:none;padding:0;color:var(--primary);font-size:12px;font-weight:800}
 .auth-text-button:hover{color:var(--primary-dark);text-decoration:underline}
+.login-support-note{margin:-8px 0 8px;color:#64748B;font-size:11px;line-height:1.5}
 .auth-submit{min-height:48px;display:flex;align-items:center;justify-content:center;gap:9px;margin-top:3px;border-radius:11px}
 .auth-submit .svg-icon{width:17px;height:17px}
 .form-message{min-height:18px;margin:0;color:#B91C1C;text-align:left;font-size:12px;line-height:1.5}
@@ -379,6 +380,10 @@ a{color:inherit}
 .filter-row .chip.active{background:var(--primary)}
 .order-card{margin-bottom:10px;border:1px solid #E5E7EB;border-radius:14px;background:#fff;padding:14px}
 .order-card header{display:flex;justify-content:space-between;color:var(--ink)}
+.order-heading{display:grid;gap:3px}
+.order-card header .order-code{color:var(--primary);font-size:14px;font-weight:800}
+.order-card header .order-placed-at{color:#64748B;font-size:11px;font-weight:600}
+.order-card header .order-heading>strong:last-child{margin-top:4px}
 .order-card p{color:#475569;font-size:12px;line-height:1.55}
 .order-card a{text-decoration:none;color:var(--primary)}
 .order-breakdown{margin:10px 0;border:1px solid #E8ECF0;border-radius:11px;background:#FAFBFC;padding:11px}
@@ -407,6 +412,10 @@ a{color:inherit}
 .form-grid label{display:grid;gap:7px;color:#475569;font-size:12px;font-weight:700}
 .form-grid input,.form-grid select,.form-grid textarea{width:100%;min-height:44px;border:1px solid #DDE2E8;border-radius:10px;background:#fff;padding:10px 12px;color:var(--ink);outline:none;transition:.18s ease}
 .form-grid textarea{min-height:80px;resize:vertical}
+.delivery-fee-setting{grid-column:1/-1;display:grid;gap:8px;border:1px solid #F3B7BC;border-radius:12px;background:#FFF7F7;padding:14px}
+.delivery-fee-setting>strong{color:#9F2430;font-size:14px}
+.delivery-fee-setting label{max-width:320px}
+.delivery-fee-setting small{color:#64748B;font-size:12px}
 .stock-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;border-bottom:1px solid #EEF0F3;padding:12px 0}
 .stock-row:last-child{border-bottom:0}
 .stock-row small{display:block;margin-top:3px;color:#64748B}
@@ -559,11 +568,23 @@ a{color:inherit}
 .super-shop-logo{width:38px;height:38px;flex:0 0 38px;border-radius:50%;object-fit:cover}
 .super-shop-logo.logo-monogram{font-size:12px}
 .superadmin-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+.starter-password-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+.starter-password-field label{display:grid;gap:6px;color:#475569;font-size:12px;font-weight:700}
+.starter-password-field .btn{margin-bottom:1px}
 .super-shop-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;margin:12px 0}
 .super-shop-metrics>div{display:grid;align-content:start;gap:4px;border:1px solid #E5E7EB;border-radius:10px;padding:10px}
 .super-shop-metrics small{color:#64748B;font-size:9px;font-weight:800;letter-spacing:.45px}
 .super-shop-metrics strong{color:var(--ink);font-size:13px}
 .super-shop-metrics span{color:#64748B;font-size:10px}
+.starter-password-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;border:1px solid #F4D68C;border-radius:12px;background:#FFFBEB;padding:10px 12px;color:#765C1B}
+.starter-password-notice p{margin:0;font-size:12px;font-weight:700}
+.starter-password-notice button{width:30px;height:30px;flex:0 0 30px;border:0;border-radius:8px;background:transparent;color:inherit;font-size:20px}
+.starter-password-notice[hidden]{display:none}
+.profile-password-panel h3{margin:0;color:var(--ink);font-size:15px}
+.profile-password-panel>p{margin:5px 0 12px;color:#64748B;font-size:11px;line-height:1.5}
+.delivery-order-meta{display:grid;gap:4px;margin:12px 0;border:1px solid #E5E7EB;border-radius:10px;padding:10px}
+.delivery-order-meta strong{color:#111827;font-size:17px}
+.delivery-order-meta time{color:#475569;font-size:12px}
 .logo-upload-label{display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .scanner-drop{border:1.5px dashed #C5D1C7;border-radius:14px;background:#fff;padding:28px 16px;color:#64748B;text-align:center}
 .empty-state,.skeleton{border:1px solid #E5E7EB;border-radius:14px;background:#fff;padding:32px 16px;text-align:center}

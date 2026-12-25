@@ -3,6 +3,7 @@ import { esc, formatINR, slugify, toast, compressImage, uploadProductImage, uplo
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#superadmin-app");
+const temporaryPasswords = new Map();
 const shopThemes = [
   ["zomato-coral", "Classic Coral", "Coral red"],
   ["blinkit-green", "Fresh Green", "Grocery green"],
@@ -126,11 +127,11 @@ async function render() {
         <div><small>YOUR SERVICE FEE</small><strong>${formatINR(Number(shop.monthly_fee ?? 500))}/mo</strong></div>
         <div><small>ONBOARDED / TENURE</small><strong>${esc(onboardedDate)} · ${tenureDays === null ? "—" : `${tenureDays} days`}</strong></div>
       </div>
-      <div class="activation-pin-row"><div><small>SHOP ACTIVATION PIN</small><code>${esc(shop.activation_pin || "Not set")}</code></div><button class="btn btn-outline" type="button" data-copy-activation-pin="${esc(shop.activation_pin || "")}" ${shop.activation_pin ? "" : "disabled"}>Copy PIN</button></div>
       <div class="order-actions">
         <button class="btn btn-outline" data-edit> Edit Shop</button>
         <button class="btn btn-outline" type="button" data-service-fee>Set Service Fee</button>
-        <button class="btn btn-outline" type="button" data-pin-access>PIN &amp; Access</button>
+        <button class="btn btn-outline" type="button" data-set-shop-password>Set / Reset Password</button>
+        <button class="btn btn-outline" type="button" data-copy-login-details>Copy WhatsApp Login Details</button>
         <button class="btn ${shop.online_payment_enabled === true ? "btn-success-outline" : "btn-outline"}" type="button" data-online-payment aria-pressed="${shop.online_payment_enabled === true}">Online Payment: ${shop.online_payment_enabled === true ? "ON" : "OFF"}</button>
         <button class="btn ${shop.subscription_status === "paused" ? "btn-success-outline" : ["active", "trial"].includes(shop.subscription_status) ? "btn-danger-outline" : "btn-outline"}" data-pause ${["active", "trial", "paused"].includes(shop.subscription_status) ? "" : "disabled"}>${shop.subscription_status === "paused" ? "Activate Shop" : ["active", "trial"].includes(shop.subscription_status) ? "Deactivate Shop" : "Expired"}</button>
         <button class="btn btn-outline" data-extend>Extend +30 Days</button>
@@ -143,15 +144,17 @@ async function render() {
     const shop = rows.find((item) => item.id === card.dataset.shop);
     card.querySelector("[data-edit]").addEventListener("click", () => openEditShop(shop));
     card.querySelector("[data-service-fee]").addEventListener("click", () => openServiceFee(shop));
-    card.querySelector("[data-pin-access]").addEventListener("click", () => openPinAccess(shop));
+    card.querySelector("[data-set-shop-password]").addEventListener("click", () => openShopPasswordDialog(shop));
+    card.querySelector("[data-copy-login-details]").addEventListener("click", () => {
+      const password = temporaryPasswords.get(shop.id);
+      if (password) copyWhatsAppLoginDetails(shop, password);
+      else openShopPasswordDialog(shop, { copyAfterSave: true });
+    });
     card.querySelector("[data-online-payment]").addEventListener("click", (event) => toggleOnlinePayment(card.dataset.shop, event.currentTarget));
     card.querySelector("[data-pause]").addEventListener("click", () => togglePause(card.dataset.shop));
     card.querySelector("[data-extend]").addEventListener("click", () => extendShop(card.dataset.shop));
     card.querySelector("[data-shop-tools]").addEventListener("click", () => openShopTools(shop));
   });
-  document.querySelectorAll("[data-copy-activation-pin]").forEach((button) => button.addEventListener("click", () => {
-    copyActivationPin(button.dataset.copyActivationPin);
-  }));
   bindLogoFallbacks(document.querySelector("#shops-list"), rows);
 }
 
@@ -194,18 +197,22 @@ function openServiceFee(shop) {
   });
 }
 
-function openPinAccess(shop) {
+function openShopPasswordDialog(shop, { copyAfterSave = false } = {}) {
   if (!shop) return;
+  if (!shop.owner_email) {
+    toast("Add an owner email in Edit Shop before setting a password.", "error");
+    return;
+  }
   const backdrop = document.createElement("div");
   backdrop.className = "bottom-sheet-backdrop";
-  backdrop.innerHTML = `<section class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="pin-access-title">
+  backdrop.innerHTML = `<section class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="shop-password-title">
     <div class="sheet-grip"></div>
-    <div class="sheet-head"><h3 id="pin-access-title">${esc(shop.name)} · PIN &amp; Access</h3><button class="icon-btn sheet-close" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <form id="shop-pin-form" class="form-grid">
-      <label>6-digit Activation PIN<input name="activation_pin" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required value="${esc(shop.activation_pin || "")}"></label>
-      <div class="order-actions"><button class="btn btn-primary" type="submit">Save PIN</button><button class="btn btn-outline" type="button" id="regenerate-shop-pin">Regenerate PIN</button></div>
-      <button class="btn btn-outline" type="button" id="send-shop-reset">Send Password Reset Email</button>
-      <p id="shop-access-message" class="form-message" role="status" aria-live="polite"></p>
+    <div class="sheet-head"><h3 id="shop-password-title">${esc(shop.name)} · Set / Reset Password</h3><button class="icon-btn sheet-close" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <form id="shop-password-form" class="form-grid">
+      <label>Temporary Password<input name="password" type="text" required minlength="6" autocomplete="new-password"></label>
+      <button class="btn btn-outline" type="button" id="generate-shop-password">Generate Password</button>
+      <p id="shop-password-message" class="form-message" role="status" aria-live="polite"></p>
+      <button class="btn btn-primary" type="submit">${copyAfterSave ? "Set Password & Copy Login Details" : "Set Temporary Password"}</button>
     </form>
   </section>`;
   document.body.appendChild(backdrop);
@@ -213,71 +220,82 @@ function openPinAccess(shop) {
   backdrop.addEventListener("click", (event) => {
     if (event.target === backdrop) backdrop.remove();
   });
-  const form = backdrop.querySelector("#shop-pin-form");
-  const pinInput = form.elements.activation_pin;
-  const message = backdrop.querySelector("#shop-access-message");
-  pinInput.addEventListener("input", () => {
-    pinInput.value = pinInput.value.replace(/\D/g, "").slice(0, 6);
+  const form = backdrop.querySelector("#shop-password-form");
+  const passwordInput = form.elements.password;
+  const message = backdrop.querySelector("#shop-password-message");
+  passwordInput.value = generateTemporaryPassword();
+  backdrop.querySelector("#generate-shop-password").addEventListener("click", () => {
+    passwordInput.value = generateTemporaryPassword();
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    await saveShopActivationPin(shop, pinInput.value.trim(), message);
-  });
-  backdrop.querySelector("#regenerate-shop-pin").addEventListener("click", async (event) => {
-    event.currentTarget.disabled = true;
-    const pin = generateActivationPin();
-    pinInput.value = pin;
-    const saved = await saveShopActivationPin(shop, pin, message);
-    if (saved) toast("New activation PIN generated");
-    else pinInput.value = shop.activation_pin || "";
-    event.currentTarget.disabled = false;
-  });
-  backdrop.querySelector("#send-shop-reset").addEventListener("click", async (event) => {
-    const button = event.currentTarget;
-    const ownerEmail = String(shop.owner_email || "").trim().toLowerCase();
-    if (!ownerEmail) {
-      message.textContent = "This shop does not have an owner email address.";
+    const password = String(passwordInput.value);
+    if (password.length < 6) {
+      message.textContent = "Password must be at least 6 characters.";
       return;
     }
+    const button = form.querySelector('[type="submit"]');
     button.disabled = true;
     message.textContent = "";
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(ownerEmail, {
-        redirectTo: `${window.location.origin}/login.html?recovery=1`
+      const { data, error } = await supabase.functions.invoke("manage-shop-auth", {
+        body: { email: shop.owner_email, password, shop_id: shop.id }
       });
       if (error) throw new Error(error.message);
-      message.textContent = `Password reset email sent to ${ownerEmail}.`;
-      toast("Password reset email sent");
+      if (!data?.ok) throw new Error(data?.error || "Unable to set this shop's password.");
+      temporaryPasswords.set(shop.id, password);
+      backdrop.remove();
+      if (copyAfterSave) await copyWhatsAppLoginDetails(shop, password);
+      else toast("Shop password updated");
     } catch (error) {
-      message.textContent = error instanceof Error ? error.message : "Unable to send a reset email.";
-      toast(message.textContent, "error");
-    } finally {
+      message.textContent = error instanceof Error ? error.message : "Unable to set this shop's password.";
       button.disabled = false;
     }
   });
 }
 
-async function saveShopActivationPin(shop, pin, message) {
-  if (!/^\d{6}$/.test(pin)) {
-    message.textContent = "Enter a 6-digit activation PIN.";
-    return;
-  }
-  message.textContent = "";
-  const { error } = await supabase.from("shops").update({ activation_pin: pin }).eq("id", shop.id);
-  if (error) {
-    message.textContent = error.message;
-    return false;
-  }
-  shop.activation_pin = pin;
-  message.textContent = "Activation PIN saved.";
-  await render();
-  return true;
+function generateTemporaryPassword() {
+  const characters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+  const random = new Uint32Array(12);
+  globalThis.crypto.getRandomValues(random);
+  return Array.from(random, (value) => characters[value % characters.length]).join("");
 }
 
-function generateActivationPin() {
-  const values = new Uint32Array(1);
-  globalThis.crypto.getRandomValues(values);
-  return String(values[0] % 1000000).padStart(6, "0");
+async function copyWhatsAppLoginDetails(shop, password) {
+  const loginUrl = new URL("login.html", window.location.href).href;
+  const details = [
+    `${shop.name} login details`,
+    `Login: ${loginUrl}`,
+    `Email: ${shop.owner_email || ""}`,
+    `Temporary Password: ${password}`,
+    "Please change your password in QR & Profile after signing in."
+  ].join("\n");
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(details);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+  if (!copied) {
+    const input = document.createElement("textarea");
+    input.value = details;
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+    input.select();
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    } finally {
+      input.remove();
+    }
+  }
+  if (!copied) return toast("Could not copy login details. Please copy them manually.", "error");
+  toast("Login details copied. Share them with the shopkeeper on WhatsApp.");
 }
 
 async function loadCompletedOrderMetrics() {
@@ -810,6 +828,10 @@ function openOnboard() {
     <form id="onboard-form" class="form-grid">
       <label>Shop Name<input name="name" required></label>
       <label>Owner Email<input name="email" type="email" required></label>
+      <div class="starter-password-field">
+        <label>Starter Password<input name="starter_password" type="text" required minlength="6" autocomplete="new-password"></label>
+        <button class="btn btn-outline" type="button" id="generate-starter-password">Generate</button>
+      </div>
       <label>Shop Type<select name="type"><option>Kirana Store</option><option>Bakery</option><option>Dairy</option><option>Tiffin</option><option>College Canteen</option></select></label>
       <label>WhatsApp Number<input name="whatsapp" pattern="[0-9]{10,12}"></label>
       <label>Address<textarea name="address"></textarea></label>
@@ -818,6 +840,11 @@ function openOnboard() {
       <button class="btn btn-primary" type="submit">Create Shop</button>
     </form><div id="onboard-result"></div></section>`;
   document.body.appendChild(backdrop);
+  const starterPasswordInput = backdrop.querySelector('[name="starter_password"]');
+  starterPasswordInput.value = generateTemporaryPassword();
+  backdrop.querySelector("#generate-starter-password").addEventListener("click", () => {
+    starterPasswordInput.value = generateTemporaryPassword();
+  });
   backdrop.querySelector("#close-onboard").addEventListener("click", () => backdrop.remove());
   backdrop.querySelector("#onboard-logo-file").addEventListener("change", () => {
     const file = backdrop.querySelector("#onboard-logo-file").files?.[0];
@@ -841,39 +868,64 @@ function openOnboard() {
   });
   backdrop.querySelector("#onboard-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const submitButton = formElement.querySelector('[type="submit"]');
+    const form = new FormData(formElement);
     const ownerEmail = String(form.get("email")).trim().toLowerCase();
-    const { data: matchingShops, error: ownerEmailError } = await supabase.from("shops")
-      .select("id")
-      .ilike("owner_email", escapeLikePattern(ownerEmail))
-      .limit(1);
-    if (ownerEmailError) return toast(ownerEmailError.message, "error");
-    if (matchingShops?.length) return toast(duplicateOwnerEmailMessage, "error");
-    let slug = slugify(form.get("name"));
-    if (form.get("suffix")) slug += `-${crypto.randomUUID().slice(0,4).toLowerCase()}`;
-    const end = new Date(); end.setDate(end.getDate() + 30);
-    const { data: shop, error } = await supabase.from("shops").insert({
-      name: form.get("name"), slug, owner_email: ownerEmail,
-      shop_type: form.get("type"), whatsapp_number: form.get("whatsapp"),
-      address: form.get("address"), subscription_status: "trial",
-      subscription_ends_at: end.toISOString(), monthly_fee: 500,
-      activation_pin: generateActivationPin(), is_open: true
-    }).select("*").single();
-    if (error) return toast(error.message, "error");
-    const logoFile = form.get("logo");
-    if (logoFile instanceof File && logoFile.size) {
+    const starterPassword = String(form.get("starter_password"));
+    if (starterPassword.length < 6) return toast("Starter password must be at least 6 characters.", "error");
+    submitButton.disabled = true;
+    try {
+      const { data: matchingShops, error: ownerEmailError } = await supabase.from("shops")
+        .select("id")
+        .ilike("owner_email", escapeLikePattern(ownerEmail))
+        .limit(1);
+      if (ownerEmailError) return toast(ownerEmailError.message, "error");
+      if (matchingShops?.length) return toast(duplicateOwnerEmailMessage, "error");
+      let slug = slugify(form.get("name"));
+      if (form.get("suffix")) slug += `-${crypto.randomUUID().slice(0,4).toLowerCase()}`;
+      const end = new Date(); end.setDate(end.getDate() + 30);
+      const { data: shop, error } = await supabase.from("shops").insert({
+        name: form.get("name"), slug, owner_email: ownerEmail,
+        shop_type: form.get("type"), whatsapp_number: form.get("whatsapp"),
+        address: form.get("address"), subscription_status: "trial",
+        subscription_ends_at: end.toISOString(), monthly_fee: 500, is_open: true
+      }).select("*").single();
+      if (error) return toast(error.message, "error");
+      let authSetupError = "";
       try {
-        shop.logo_url = await uploadShopLogoFile(logoFile, shop.id, supabase);
-      } catch (uploadError) {
-        toast(uploadError instanceof Error ? uploadError.message : "Logo upload failed", "error");
+        const { data: authSetup, error: authError } = await supabase.functions.invoke("manage-shop-auth", {
+          body: { email: ownerEmail, password: starterPassword, shop_id: shop.id }
+        });
+        if (authError) throw new Error(authError.message);
+        if (!authSetup?.ok) throw new Error(authSetup?.error || "Shop login could not be set up.");
+        temporaryPasswords.set(shop.id, starterPassword);
+      } catch (authError) {
+        authSetupError = authError instanceof Error ? authError.message : "Shop login could not be set up.";
       }
+      const logoFile = form.get("logo");
+      if (logoFile instanceof File && logoFile.size) {
+        try {
+          shop.logo_url = await uploadShopLogoFile(logoFile, shop.id, supabase);
+        } catch (uploadError) {
+          toast(uploadError instanceof Error ? uploadError.message : "Logo upload failed", "error");
+        }
+      }
+      const url = `${location.origin}${location.pathname.replace("superadmin.html","")}index.html?shop=${encodeURIComponent(slug)}`;
+      backdrop.querySelector("#onboard-result").innerHTML = `
+        <div class="panel-card onboard-success-card"><strong>Shop created</strong><p><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p><p class="${authSetupError ? "form-message" : "form-message success"}">${authSetupError ? `Shop created, but login setup failed: ${esc(authSetupError)}. Use Set / Reset Password on the shop card to retry.` : "Shopkeeper login is ready. Share the starter password securely."}</p>${authSetupError ? "" : `<button class="btn btn-outline" id="copy-onboard-login" type="button">Copy WhatsApp Login Details</button>`}<div id="onboard-qr"></div></div>`;
+      new QRCode(backdrop.querySelector("#onboard-qr"), { text: url, width: 180, height: 180 });
+      backdrop.querySelector("#copy-onboard-login")?.addEventListener("click", () => {
+        copyWhatsAppLoginDetails(shop, starterPassword);
+      });
+      if (authSetupError) toast(authSetupError, "error");
+      else toast("Shop onboarded and login is ready");
+      render();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Shop creation failed.", "error");
+    } finally {
+      submitButton.disabled = false;
     }
-    const url = `${location.origin}${location.pathname.replace("superadmin.html","")}index.html?shop=${encodeURIComponent(slug)}`;
-    backdrop.querySelector("#onboard-result").innerHTML = `
-      <div class="panel-card onboard-success-card"><strong>Shop created</strong><p><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p><div class="activation-pin-row"><div><small>SHOP ACTIVATION PIN</small><code>${esc(shop.activation_pin || "Not set")}</code></div><button class="btn btn-outline" id="copy-onboard-pin" type="button" ${shop.activation_pin ? "" : "disabled"}>Copy PIN</button></div><div id="onboard-qr"></div></div>`;
-    new QRCode(backdrop.querySelector("#onboard-qr"), { text: url, width: 180, height: 180 });
-    backdrop.querySelector("#copy-onboard-pin").addEventListener("click", () => copyActivationPin(shop.activation_pin));
-    toast("Shop onboarded"); render();
   });
 }
 
@@ -977,6 +1029,9 @@ function openEditShop(shop) {
       }
       const { error } = await supabase.from("shops").update(payload).eq("id", shop.id);
       if (error) throw new Error(error.message);
+      if (ownerEmail !== String(shop.owner_email || "").trim().toLowerCase()) {
+        temporaryPasswords.delete(shop.id);
+      }
       backdrop.remove();
       toast("Shop details updated");
       render();
@@ -1008,36 +1063,6 @@ function bindThemeChooser(form) {
 
 function escapeLikePattern(value) {
   return value.replace(/[\\%_]/g, "\\$&");
-}
-
-async function copyActivationPin(pin) {
-  if (!pin) return toast("No activation PIN is available.", "error");
-  let copied = false;
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(pin);
-      copied = true;
-    } catch {
-      copied = false;
-    }
-  }
-  if (!copied) {
-    const input = document.createElement("textarea");
-    input.value = pin;
-    input.style.position = "fixed";
-    input.style.opacity = "0";
-    document.body.appendChild(input);
-    input.select();
-    try {
-      copied = document.execCommand("copy");
-    } catch {
-      copied = false;
-    } finally {
-      input.remove();
-    }
-  }
-  if (!copied) return toast("Unable to copy activation PIN. Please copy it manually.", "error");
-  toast("Activation PIN copied");
 }
 
 init();

@@ -1,5 +1,10 @@
 begin;
 
+alter table public.shops
+  add column if not exists delivery_fee numeric(12,2) not null default 0 check (delivery_fee >= 0);
+alter table public.orders
+  add column if not exists delivery_fee numeric(12,2) not null default 0 check (delivery_fee >= 0);
+
 create table if not exists public.vouchers (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid not null references public.shops(id) on delete cascade,
@@ -259,6 +264,7 @@ declare
   v_quantity integer;
   v_subtotal numeric(12,2) := 0;
   v_discount numeric(12,2) := 0;
+  v_delivery_fee numeric(12,2) := 0;
   v_total numeric(12,2);
   v_voucher public.vouchers%rowtype;
   v_order public.orders%rowtype;
@@ -281,6 +287,7 @@ begin
   for update;
   if not found then raise exception 'Shop is unavailable'; end if;
   if not v_shop.is_open then raise exception 'Shop is currently closed'; end if;
+  v_delivery_fee := greatest(0, coalesce(v_shop.delivery_fee, 0));
 
   if exists (
     select 1 from public.blocked_phones
@@ -346,15 +353,15 @@ begin
     v_applied_voucher_code := v_voucher.code;
   end if;
 
-  v_total := greatest(0, v_subtotal - v_discount);
+  v_total := greatest(0, v_subtotal - v_discount) + v_delivery_fee;
   v_order_code := 'DF-' || upper(substr(replace(gen_random_uuid()::text,'-',''),1,8));
 
   insert into public.orders(
     shop_id, order_code, customer_name, customer_phone, delivery_note,
-    payment_method, status, items, subtotal_amount, discount_amount, total_amount, voucher_code
+    payment_method, status, items, subtotal_amount, discount_amount, delivery_fee, total_amount, voucher_code
   ) values (
     p_shop_id, v_order_code, p_customer_name, p_customer_phone, p_delivery_note,
-    p_payment_method, 'pending', v_items, v_subtotal, v_discount, v_total, v_applied_voucher_code
+    p_payment_method, 'pending', v_items, v_subtotal, v_discount, v_delivery_fee, v_total, v_applied_voucher_code
   ) returning * into v_order;
 
   if v_voucher.id is not null and v_applied_voucher_code is not null then
@@ -373,8 +380,11 @@ begin
 
   return jsonb_build_object(
     'order_code', v_order.order_code,
+    'created_at', v_order.created_at,
+    'items', v_order.items,
     'subtotal_amount', v_subtotal,
     'discount_amount', v_discount,
+    'delivery_fee', v_delivery_fee,
     'total_amount', v_total,
     'voucher_code', v_applied_voucher_code,
     'payment_method', p_payment_method,
