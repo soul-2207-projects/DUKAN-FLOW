@@ -558,6 +558,12 @@ a{color:inherit}
 .super-shop-header strong{flex:1;color:var(--ink)}
 .super-shop-logo{width:38px;height:38px;flex:0 0 38px;border-radius:50%;object-fit:cover}
 .super-shop-logo.logo-monogram{font-size:12px}
+.superadmin-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+.super-shop-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;margin:12px 0}
+.super-shop-metrics>div{display:grid;align-content:start;gap:4px;border:1px solid #E5E7EB;border-radius:10px;padding:10px}
+.super-shop-metrics small{color:#64748B;font-size:9px;font-weight:800;letter-spacing:.45px}
+.super-shop-metrics strong{color:var(--ink);font-size:13px}
+.super-shop-metrics span{color:#64748B;font-size:10px}
 .logo-upload-label{display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .scanner-drop{border:1.5px dashed #C5D1C7;border-radius:14px;background:#fff;padding:28px 16px;color:#64748B;text-align:center}
 .empty-state,.skeleton{border:1px solid #E5E7EB;border-radius:14px;background:#fff;padding:32px 16px;text-align:center}
@@ -630,6 +636,7 @@ a{color:inherit}
   .live-stock-controls{grid-column:auto;justify-content:flex-end}
   .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kpi-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .superadmin-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
   .revenue-kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
   .inventory-kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
   .bottom-nav{left:50%;right:auto;width:min(620px,100%);height:68px;transform:translateX(-50%);border:1px solid #E5E7EB;border-bottom:0;border-radius:16px 16px 0 0}

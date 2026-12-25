@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
-import { esc, formatINR, compressImage, uploadProductImage, toast, buildWhatsAppBill, buildUpiLink, shopMonogram } from "./utils.js";
+import { esc, formatINR, uploadProductImage, uploadShopLogo as uploadShopLogoFile, toast, buildWhatsAppBill, buildUpiLink, shopMonogram } from "./utils.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#admin-app");
@@ -910,21 +910,32 @@ function bindLogoFallbacks(root) {
 async function uploadShopLogo(event) {
   const file = event.target.files?.[0];
   if (!file) return;
+  const previewUrls = [];
+  app.querySelectorAll(".profile-shop-logo,.poster-shop-logo").forEach((currentPreview) => {
+    const previewUrl = URL.createObjectURL(file);
+    previewUrls.push(previewUrl);
+    const previewClass = currentPreview.className.split(/\s+/).filter((className) => className !== "logo-monogram").join(" ");
+    const image = document.createElement("img");
+    image.className = previewClass;
+    image.alt = `${shop.name} logo`;
+    image.src = previewUrl;
+    image.onload = () => URL.revokeObjectURL(previewUrl);
+    image.onerror = () => {
+      URL.revokeObjectURL(previewUrl);
+      image.replaceWith(Object.assign(document.createElement("span"), {
+        className: `${previewClass} logo-monogram`,
+        textContent: shopMonogram(shop.name)
+      }));
+    };
+    currentPreview.replaceWith(image);
+  });
   try {
-    const image = await compressImage(file);
-    const path = `${shop.id}/logo.jpg`;
-    const { error: uploadError } = await supabase.storage.from("product-images").upload(path, image, {
-      contentType: "image/jpeg",
-      upsert: true
-    });
-    if (uploadError) return toast(uploadError.message, "error");
-    const logoUrl = `${supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl}?v=${Date.now()}`;
-    const { error: updateError } = await supabase.from("shops").update({ logo_url: logoUrl }).eq("id", shop.id);
-    if (updateError) return toast(updateError.message, "error");
-    shop.logo_url = logoUrl;
+    shop.logo_url = await uploadShopLogoFile(file, shop.id, supabase);
     toast("Shop logo updated");
     renderProfile();
   } catch (error) {
+    previewUrls.forEach((previewUrl) => URL.revokeObjectURL(previewUrl));
+    renderProfile();
     toast(error instanceof Error ? error.message : "Logo upload failed", "error");
   }
 }
@@ -932,7 +943,9 @@ async function uploadShopLogo(event) {
 async function removeShopLogo() {
   const { error: updateError } = await supabase.from("shops").update({ logo_url: null }).eq("id", shop.id);
   if (updateError) return toast(updateError.message, "error");
-  const { error: removeError } = await supabase.storage.from("product-images").remove([`${shop.id}/logo.jpg`]);
+  const logoPath = shop.logo_url?.split("/product-images/")[1]?.split("?")[0];
+  const paths = [logoPath && decodeURIComponent(logoPath), `${shop.id}/logo.jpg`].filter(Boolean);
+  const { error: removeError } = await supabase.storage.from("product-images").remove([...new Set(paths)]);
   shop.logo_url = null;
   if (removeError) toast(`Logo link removed, but stored image cleanup failed: ${removeError.message}`, "error");
   else toast("Shop logo removed");

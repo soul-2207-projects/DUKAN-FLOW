@@ -21,6 +21,10 @@ let recoveryMode = hasRecoveryMarker();
 let verifiedActivation = null;
 const pausedAccountMessage = "Your shop account is currently paused. Please renew your subscription to reactivate access.";
 
+supabase.auth.onAuthStateChange((event) => {
+  if (event === "PASSWORD_RECOVERY" || hasRecoveryMarker()) showRecoveryView();
+});
+
 function showAuthView(view) {
   loginView.hidden = view !== "login";
   resetView.hidden = view !== "reset";
@@ -38,9 +42,8 @@ function showPausedAccountMessage() {
 }
 
 function hasRecoveryMarker() {
-  const hash = new URLSearchParams(location.hash.slice(1));
-  const query = new URLSearchParams(location.search);
-  return hash.get("type") === "recovery" || query.get("type") === "recovery";
+  return window.location.hash.includes("type=recovery") ||
+    new URLSearchParams(window.location.search).get("recovery") === "1";
 }
 
 function showResetView() {
@@ -93,10 +96,6 @@ document.querySelector("#toggle-login-password").addEventListener("click", (even
   button.innerHTML = showing
     ? `<svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8"/><path d="M9.9 5.2A11 11 0 0112 5c6.5 0 10 7 10 7a15 15 0 01-3 3.9M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7a10 10 0 004.1-.9"/></svg>`
     : `<svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
-});
-
-supabase.auth.onAuthStateChange((event) => {
-  if (event === "PASSWORD_RECOVERY") showRecoveryView();
 });
 
 async function redirectForUser(user) {
@@ -154,7 +153,7 @@ activationVerifyForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = activationVerifyForm.querySelector('button[type="submit"]');
   const values = new FormData(activationVerifyForm);
-  const email = String(values.get("email")).trim();
+  const email = String(values.get("email")).trim().toLowerCase();
   const pin = String(values.get("pin")).trim();
   button.disabled = true;
   button.textContent = "Verifying...";
@@ -167,7 +166,9 @@ activationVerifyForm.addEventListener("submit", async (event) => {
     });
     if (error) throw error;
     const result = Array.isArray(data) ? data[0] : data;
-    if (!result?.valid) throw new Error(result?.reason || "Email or activation PIN is invalid.");
+    if (!result?.valid) {
+      throw new Error(result?.reason || "Email and activation PIN do not match. Check both and try again.");
+    }
     if (!result.activation_token || !result.shop_name) {
       throw new Error("PIN verification did not return the required shop activation details.");
     }
@@ -233,9 +234,10 @@ signupForm.addEventListener("submit", async (event) => {
     if (!loginData.user) throw new Error("Account created, but automatic sign-in did not return a user.");
     await redirectForUser(loginData.user);
   } catch (error) {
-    activationAccountMessage.textContent = error instanceof Error
-      ? error.message
-      : "Unable to activate this shop.";
+    const errorMessage = error instanceof Error ? error.message : "Unable to activate this shop.";
+    activationAccountMessage.textContent = /already registered|user_already_exists/i.test(errorMessage)
+      ? "An account already exists for this email. Please use Sign In or Forgot Password."
+      : errorMessage;
   } finally {
     button.disabled = false;
     button.textContent = "Activate Shop";
@@ -252,7 +254,7 @@ resetForm.addEventListener("submit", async (event) => {
   try {
     const email = String(new FormData(resetForm).get("email")).trim();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: window.location.origin + "/login.html"
+      redirectTo: `${window.location.origin}/login.html?recovery=1`
     });
     if (error) throw error;
     resetMessage.classList.add("success");
@@ -283,20 +285,13 @@ recoveryForm.addEventListener("submit", async (event) => {
     const { data, error } = await supabase.auth.updateUser({ password });
     if (error) throw error;
     if (!data.user) throw new Error("Password updated without an active user session.");
-    recoveryMessage.classList.add("success");
-    recoveryMessage.textContent = "Password updated successfully. Redirecting to your dashboard...";
-    window.setTimeout(async () => {
-      try {
-        await redirectForUser(data.user);
-      } catch (redirectError) {
-        recoveryMessage.classList.remove("success");
-        recoveryMessage.textContent = redirectError instanceof Error
-          ? `Password updated, but ${redirectError.message}`
-          : "Password updated, but unable to load your dashboard.";
-        button.disabled = false;
-        button.textContent = "Update Password";
-      }
-    }, 900);
+    recoveryMode = false;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("recovery");
+    if (url.hash.includes("type=recovery")) url.hash = "";
+    window.history.replaceState(null, "", url);
+    toast("Password updated successfully. Please sign in with your new password.");
+    showAuthView("login");
   } catch (error) {
     recoveryMessage.textContent = error instanceof Error ? error.message : "Unable to update your password.";
     button.disabled = false;

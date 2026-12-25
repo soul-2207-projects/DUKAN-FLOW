@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
-import { esc, formatINR, slugify, toast, compressImage, uploadProductImage, shopMonogram } from "./utils.js";
+import { esc, formatINR, slugify, toast, compressImage, uploadProductImage, uploadShopLogo as uploadShopLogoFile, shopMonogram } from "./utils.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const app = document.querySelector("#superadmin-app");
@@ -16,6 +16,7 @@ const duplicateOwnerEmailMessage = "This owner email is already assigned to anot
 
 async function init() {
   document.querySelector("#superadmin-logout").addEventListener("click", logout);
+  document.querySelector("#superadmin-change-password").addEventListener("click", openPasswordChange);
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) return location.href = "login.html";
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", sessionData.session.user.id).maybeSingle();
@@ -30,50 +31,273 @@ async function logout() {
   window.location.replace("login.html");
 }
 
+function openPasswordChange() {
+  const backdrop = document.createElement("div");
+  backdrop.className = "bottom-sheet-backdrop";
+  backdrop.innerHTML = `<section class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="password-change-title">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="password-change-title">Change My Password</h3><button class="icon-btn sheet-close" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <form id="change-password-form" class="form-grid">
+      <label>New Password<input type="password" name="password" required minlength="6" autocomplete="new-password"></label>
+      <label>Confirm Password<input type="password" name="confirm_password" required minlength="6" autocomplete="new-password"></label>
+      <button class="btn btn-primary" type="submit">Update Password</button>
+    </form>
+  </section>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelectorAll(".sheet-close").forEach((button) => button.addEventListener("click", () => backdrop.remove()));
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) backdrop.remove();
+  });
+  backdrop.querySelector("#change-password-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const password = String(form.get("password"));
+    if (password !== String(form.get("confirm_password"))) {
+      return toast("Passwords do not match.", "error");
+    }
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw new Error(error.message);
+      backdrop.remove();
+      toast("Super-admin password updated");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Unable to update password.", "error");
+      button.disabled = false;
+    }
+  });
+}
+
 async function render() {
   app.innerHTML = `
     <header class="admin-head"><div><small>DukanFlow</small><h1>Super Admin</h1></div><button class="btn btn-primary" id="onboard">+ 5-Minute Onboard</button></header>
-    <div id="kpis" class="kpi-grid"><div class="kpi"><small>Loading</small><strong>—</strong></div></div>
+    <div id="kpis" class="kpi-grid superadmin-kpis"><div class="kpi"><small>Loading</small><strong>—</strong></div></div>
     <div id="shops-list" style="margin-top:14px"><div class="skeleton"></div></div>`;
   document.querySelector("#onboard").addEventListener("click", openOnboard);
-  const [{ data: shops }, { count: orderCount }] = await Promise.all([
+  const [shopsResult, orderCountResult] = await Promise.all([
     supabase.from("shops").select("*").order("created_at", { ascending: false }),
     supabase.from("orders").select("id", { count: "exact", head: true })
   ]);
-  const rows = shops || [];
+  if (shopsResult.error) {
+    toast(shopsResult.error.message, "error");
+    document.querySelector("#shops-list").innerHTML = `<div class="empty-state">Unable to load shops.</div>`;
+    return;
+  }
+  if (orderCountResult.error) toast(orderCountResult.error.message, "error");
+  const rows = shopsResult.data || [];
+  let orderMetrics = new Map();
+  let orderMetricsUnavailable = false;
+  try {
+    orderMetrics = await loadCompletedOrderMetrics();
+  } catch (error) {
+    orderMetricsUnavailable = true;
+    toast(error instanceof Error ? error.message : "Unable to load shop order revenue.", "error");
+  }
   const active = rows.filter((shop) => shop.subscription_status === "active").length;
   const trial = rows.filter((shop) => shop.subscription_status === "trial").length;
   const paused = rows.filter((shop) => shop.subscription_status === "paused").length;
+  const mrr = rows
+    .filter((shop) => shop.subscription_status === "active")
+    .reduce((total, shop) => total + Number(shop.monthly_fee ?? 500), 0);
   document.querySelector("#kpis").innerHTML = `
     <div class="kpi"><small>Total Shops</small><strong>${rows.length}</strong></div>
     <div class="kpi"><small>Active / Trial</small><strong>${active} / ${trial}</strong></div>
     <div class="kpi"><small>Paused</small><strong>${paused}</strong></div>
-    <div class="kpi"><small>Total Orders</small><strong>${orderCount || 0}</strong></div>`;
-  document.querySelector("#shops-list").innerHTML = rows.map((shop) => `
+    <div class="kpi"><small>MRR · Active Shops</small><strong>${formatINR(mrr)}</strong></div>
+    <div class="kpi"><small>Total Orders</small><strong>${orderCountResult.error ? "—" : orderCountResult.count || 0}</strong></div>`;
+  document.querySelector("#shops-list").innerHTML = rows.map((shop) => {
+    const metrics = orderMetrics.get(shop.id) || { count: 0, revenue: 0 };
+    const revenueValue = orderMetricsUnavailable ? "Unavailable" : formatINR(metrics.revenue);
+    const revenueCount = orderMetricsUnavailable ? "Order metrics could not be loaded" : `${metrics.count} completed/delivered orders`;
+    const onboarded = shop.created_at ? new Date(shop.created_at) : null;
+    const onboardedDate = onboarded && !Number.isNaN(onboarded.getTime())
+      ? onboarded.toLocaleDateString("en-IN")
+      : "—";
+    const tenureDays = onboarded && !Number.isNaN(onboarded.getTime())
+      ? Math.max(0, Math.floor((Date.now() - onboarded.getTime()) / 86400000))
+      : null;
+    return `
     <article class="panel-card" data-shop="${esc(shop.id)}">
       <header class="super-shop-header">${shopLogoMarkup(shop, "super-shop-logo")}<strong>${esc(shop.name)}</strong><span class="status-badge ${esc(shop.subscription_status)}">${esc(shop.subscription_status[0].toUpperCase() + shop.subscription_status.slice(1))}</span></header>
       <small>${esc(shop.owner_email || "")} · Renews ${esc(shop.subscription_ends_at ? new Date(shop.subscription_ends_at).toLocaleDateString("en-IN") : "—")}</small>
+      <div class="super-shop-metrics">
+        <div><small>SHOP ORDER REVENUE (GMV)</small><strong>${esc(revenueValue)}</strong><span>${esc(revenueCount)}</span></div>
+        <div><small>YOUR SERVICE FEE</small><strong>${formatINR(Number(shop.monthly_fee ?? 500))}/mo</strong></div>
+        <div><small>ONBOARDED / TENURE</small><strong>${esc(onboardedDate)} · ${tenureDays === null ? "—" : `${tenureDays} days`}</strong></div>
+      </div>
       <div class="activation-pin-row"><div><small>SHOP ACTIVATION PIN</small><code>${esc(shop.activation_pin || "Not set")}</code></div><button class="btn btn-outline" type="button" data-copy-activation-pin="${esc(shop.activation_pin || "")}" ${shop.activation_pin ? "" : "disabled"}>Copy PIN</button></div>
       <div class="order-actions">
         <button class="btn btn-outline" data-edit> Edit Shop</button>
+        <button class="btn btn-outline" type="button" data-service-fee>Set Service Fee</button>
+        <button class="btn btn-outline" type="button" data-pin-access>PIN &amp; Access</button>
         <button class="btn ${shop.online_payment_enabled === true ? "btn-success-outline" : "btn-outline"}" type="button" data-online-payment aria-pressed="${shop.online_payment_enabled === true}">Online Payment: ${shop.online_payment_enabled === true ? "ON" : "OFF"}</button>
         <button class="btn ${shop.subscription_status === "paused" ? "btn-success-outline" : ["active", "trial"].includes(shop.subscription_status) ? "btn-danger-outline" : "btn-outline"}" data-pause ${["active", "trial", "paused"].includes(shop.subscription_status) ? "" : "disabled"}>${shop.subscription_status === "paused" ? "Activate Shop" : ["active", "trial"].includes(shop.subscription_status) ? "Deactivate Shop" : "Expired"}</button>
         <button class="btn btn-outline" data-extend>Extend +30 Days</button>
         <a class="btn btn-outline" style="text-align:center;text-decoration:none" href="index.html?shop=${encodeURIComponent(shop.slug)}" target="_blank">Open Storefront</a>
         <button class="btn btn-primary" type="button" data-shop-tools>Manage Stock</button>
       </div>
-    </article>`).join("") || `<div class="empty-state">No shops onboarded</div>`;
+    </article>`;
+  }).join("") || `<div class="empty-state">No shops onboarded</div>`;
   document.querySelectorAll("[data-shop]").forEach((card) => {
-    card.querySelector("[data-edit]").addEventListener("click", () => openEditShop(rows.find((item) => item.id === card.dataset.shop)));
+    const shop = rows.find((item) => item.id === card.dataset.shop);
+    card.querySelector("[data-edit]").addEventListener("click", () => openEditShop(shop));
+    card.querySelector("[data-service-fee]").addEventListener("click", () => openServiceFee(shop));
+    card.querySelector("[data-pin-access]").addEventListener("click", () => openPinAccess(shop));
     card.querySelector("[data-online-payment]").addEventListener("click", (event) => toggleOnlinePayment(card.dataset.shop, event.currentTarget));
     card.querySelector("[data-pause]").addEventListener("click", () => togglePause(card.dataset.shop));
     card.querySelector("[data-extend]").addEventListener("click", () => extendShop(card.dataset.shop));
-    card.querySelector("[data-shop-tools]").addEventListener("click", () => openShopTools(rows.find((item) => item.id === card.dataset.shop)));
+    card.querySelector("[data-shop-tools]").addEventListener("click", () => openShopTools(shop));
   });
   document.querySelectorAll("[data-copy-activation-pin]").forEach((button) => button.addEventListener("click", () => {
     copyActivationPin(button.dataset.copyActivationPin);
   }));
   bindLogoFallbacks(document.querySelector("#shops-list"), rows);
+}
+
+function openServiceFee(shop) {
+  if (!shop) return;
+  const backdrop = document.createElement("div");
+  backdrop.className = "bottom-sheet-backdrop";
+  backdrop.innerHTML = `<section class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="service-fee-title">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="service-fee-title">${esc(shop.name)} · Service Fee</h3><button class="icon-btn sheet-close" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <form id="service-fee-form" class="form-grid">
+      <label>Monthly Service Fee (₹)<input name="monthly_fee" type="number" min="0" step="0.01" required value="${Number(shop.monthly_fee ?? 500)}"></label>
+      <button class="btn btn-primary" type="submit">Save Service Fee</button>
+    </form>
+  </section>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelectorAll(".sheet-close").forEach((button) => button.addEventListener("click", () => backdrop.remove()));
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) backdrop.remove();
+  });
+  backdrop.querySelector("#service-fee-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = event.currentTarget.elements.monthly_fee;
+    const monthlyFee = Number(input.value);
+    if (!Number.isFinite(monthlyFee) || monthlyFee < 0) {
+      return toast("Enter a valid service fee of zero or more.", "error");
+    }
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const { error } = await supabase.from("shops").update({ monthly_fee: monthlyFee }).eq("id", shop.id);
+      if (error) throw new Error(error.message);
+      backdrop.remove();
+      toast("Service fee updated");
+      await render();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Unable to update service fee.", "error");
+      button.disabled = false;
+    }
+  });
+}
+
+function openPinAccess(shop) {
+  if (!shop) return;
+  const backdrop = document.createElement("div");
+  backdrop.className = "bottom-sheet-backdrop";
+  backdrop.innerHTML = `<section class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="pin-access-title">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h3 id="pin-access-title">${esc(shop.name)} · PIN &amp; Access</h3><button class="icon-btn sheet-close" type="button" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <form id="shop-pin-form" class="form-grid">
+      <label>6-digit Activation PIN<input name="activation_pin" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required value="${esc(shop.activation_pin || "")}"></label>
+      <div class="order-actions"><button class="btn btn-primary" type="submit">Save PIN</button><button class="btn btn-outline" type="button" id="regenerate-shop-pin">Regenerate PIN</button></div>
+      <button class="btn btn-outline" type="button" id="send-shop-reset">Send Password Reset Email</button>
+      <p id="shop-access-message" class="form-message" role="status" aria-live="polite"></p>
+    </form>
+  </section>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelectorAll(".sheet-close").forEach((button) => button.addEventListener("click", () => backdrop.remove()));
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) backdrop.remove();
+  });
+  const form = backdrop.querySelector("#shop-pin-form");
+  const pinInput = form.elements.activation_pin;
+  const message = backdrop.querySelector("#shop-access-message");
+  pinInput.addEventListener("input", () => {
+    pinInput.value = pinInput.value.replace(/\D/g, "").slice(0, 6);
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await saveShopActivationPin(shop, pinInput.value.trim(), message);
+  });
+  backdrop.querySelector("#regenerate-shop-pin").addEventListener("click", async (event) => {
+    event.currentTarget.disabled = true;
+    const pin = generateActivationPin();
+    pinInput.value = pin;
+    const saved = await saveShopActivationPin(shop, pin, message);
+    if (saved) toast("New activation PIN generated");
+    else pinInput.value = shop.activation_pin || "";
+    event.currentTarget.disabled = false;
+  });
+  backdrop.querySelector("#send-shop-reset").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const ownerEmail = String(shop.owner_email || "").trim().toLowerCase();
+    if (!ownerEmail) {
+      message.textContent = "This shop does not have an owner email address.";
+      return;
+    }
+    button.disabled = true;
+    message.textContent = "";
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(ownerEmail, {
+        redirectTo: `${window.location.origin}/login.html?recovery=1`
+      });
+      if (error) throw new Error(error.message);
+      message.textContent = `Password reset email sent to ${ownerEmail}.`;
+      toast("Password reset email sent");
+    } catch (error) {
+      message.textContent = error instanceof Error ? error.message : "Unable to send a reset email.";
+      toast(message.textContent, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+async function saveShopActivationPin(shop, pin, message) {
+  if (!/^\d{6}$/.test(pin)) {
+    message.textContent = "Enter a 6-digit activation PIN.";
+    return;
+  }
+  message.textContent = "";
+  const { error } = await supabase.from("shops").update({ activation_pin: pin }).eq("id", shop.id);
+  if (error) {
+    message.textContent = error.message;
+    return false;
+  }
+  shop.activation_pin = pin;
+  message.textContent = "Activation PIN saved.";
+  await render();
+  return true;
+}
+
+function generateActivationPin() {
+  const values = new Uint32Array(1);
+  globalThis.crypto.getRandomValues(values);
+  return String(values[0] % 1000000).padStart(6, "0");
+}
+
+async function loadCompletedOrderMetrics() {
+  const metrics = new Map();
+  const pageSize = 1000;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase.from("orders")
+      .select("shop_id,total_amount")
+      .eq("status", "completed")
+      .order("id")
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new Error(error.message);
+    for (const order of data || []) {
+      const shopMetrics = metrics.get(order.shop_id) || { count: 0, revenue: 0 };
+      shopMetrics.count += 1;
+      shopMetrics.revenue += Number(order.total_amount || 0);
+      metrics.set(order.shop_id, shopMetrics);
+    }
+    if (!data || data.length < pageSize) return metrics;
+  }
 }
 
 async function toggleOnlinePayment(id, button) {
@@ -632,13 +856,14 @@ function openOnboard() {
       name: form.get("name"), slug, owner_email: ownerEmail,
       shop_type: form.get("type"), whatsapp_number: form.get("whatsapp"),
       address: form.get("address"), subscription_status: "trial",
-      subscription_ends_at: end.toISOString(), is_open: true
+      subscription_ends_at: end.toISOString(), monthly_fee: 500,
+      activation_pin: generateActivationPin(), is_open: true
     }).select("*").single();
     if (error) return toast(error.message, "error");
     const logoFile = form.get("logo");
     if (logoFile instanceof File && logoFile.size) {
       try {
-        shop.logo_url = await uploadShopLogo(shop.id, logoFile);
+        shop.logo_url = await uploadShopLogoFile(logoFile, shop.id, supabase);
       } catch (uploadError) {
         toast(uploadError instanceof Error ? uploadError.message : "Logo upload failed", "error");
       }
@@ -668,20 +893,6 @@ function bindLogoFallbacks(root, shops) {
       image.replaceWith(fallback);
     }, { once: true });
   });
-}
-
-async function uploadShopLogo(shopId, file) {
-  const image = await compressImage(file);
-  const path = `${shopId}/logo.jpg`;
-  const { error: uploadError } = await supabase.storage.from("product-images").upload(path, image, {
-    contentType: "image/jpeg",
-    upsert: true
-  });
-  if (uploadError) throw new Error(uploadError.message);
-  const logoUrl = `${supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl}?v=${Date.now()}`;
-  const { error: updateError } = await supabase.from("shops").update({ logo_url: logoUrl }).eq("id", shopId);
-  if (updateError) throw new Error(updateError.message);
-  return logoUrl;
 }
 
 function openEditShop(shop) {
@@ -752,12 +963,16 @@ function openEditShop(shop) {
     };
     const logoFile = values.get("logo");
     try {
-      if (logoFile instanceof File && logoFile.size) payload.logo_url = await uploadShopLogo(shop.id, logoFile);
+      if (logoFile instanceof File && logoFile.size) {
+        payload.logo_url = await uploadShopLogoFile(logoFile, shop.id, supabase);
+      }
       else if (form.dataset.removeLogo === "true") {
         const { error: updateError } = await supabase.from("shops").update({ logo_url: null }).eq("id", shop.id);
         if (updateError) throw new Error(updateError.message);
         payload.logo_url = null;
-        const { error: removeError } = await supabase.storage.from("product-images").remove([`${shop.id}/logo.jpg`]);
+        const logoPath = shop.logo_url?.split("/product-images/")[1]?.split("?")[0];
+        const paths = [logoPath && decodeURIComponent(logoPath), `${shop.id}/logo.jpg`].filter(Boolean);
+        const { error: removeError } = await supabase.storage.from("product-images").remove([...new Set(paths)]);
         if (removeError) toast(`Logo link removed, but stored image cleanup failed: ${removeError.message}`, "error");
       }
       const { error } = await supabase.from("shops").update(payload).eq("id", shop.id);

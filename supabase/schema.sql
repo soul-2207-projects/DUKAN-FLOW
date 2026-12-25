@@ -28,6 +28,7 @@ create table public.shops (
   is_open boolean not null default true,
   subscription_status public.subscription_status not null default 'trial',
   subscription_ends_at timestamptz,
+  monthly_fee numeric(12,2) not null default 500 check (monthly_fee >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -218,25 +219,49 @@ create policy "owned shop product image upload" on storage.objects for insert
       or exists (
         select 1 from public.shops s
         where s.owner_id = auth.uid()
-        and (storage.foldername(name))[1] = s.id::text
+        and (
+          (storage.foldername(name))[1] = s.id::text
+          or (
+            (storage.foldername(name))[1] = 'logos'
+            and split_part(split_part(name, '/', 2), '_', 1) = s.id::text
+          )
+        )
       )
     )
   );
 create policy "owned shop product image update" on storage.objects for update using (
   bucket_id = 'product-images' and (public.is_super_admin() or exists (
     select 1 from public.shops s where s.owner_id = auth.uid()
-    and (storage.foldername(name))[1] = s.id::text
+    and (
+      (storage.foldername(name))[1] = s.id::text
+      or (
+        (storage.foldername(name))[1] = 'logos'
+        and split_part(split_part(name, '/', 2), '_', 1) = s.id::text
+      )
+    )
   ))
 ) with check (
   bucket_id = 'product-images' and (public.is_super_admin() or exists (
     select 1 from public.shops s where s.owner_id = auth.uid()
-    and (storage.foldername(name))[1] = s.id::text
+    and (
+      (storage.foldername(name))[1] = s.id::text
+      or (
+        (storage.foldername(name))[1] = 'logos'
+        and split_part(split_part(name, '/', 2), '_', 1) = s.id::text
+      )
+    )
   ))
 );
 create policy "owned shop product image delete" on storage.objects for delete using (
   bucket_id = 'product-images' and (public.is_super_admin() or exists (
     select 1 from public.shops s where s.owner_id = auth.uid()
-    and (storage.foldername(name))[1] = s.id::text
+    and (
+      (storage.foldername(name))[1] = s.id::text
+      or (
+        (storage.foldername(name))[1] = 'logos'
+        and split_part(split_part(name, '/', 2), '_', 1) = s.id::text
+      )
+    )
   ))
 );
 

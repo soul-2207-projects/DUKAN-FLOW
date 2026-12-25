@@ -47,23 +47,67 @@ export function shopMonogram(name) {
     .join("") || "SH";
 }
 
-export async function compressImage(file, maxBytes = 150 * 1024) {
-  const bitmap = await createImageBitmap(file);
-  const maxSide = 1600;
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const context = canvas.getContext("2d");
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+const imageMimeTypes = {
+  avif: "image/avif",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp"
+};
 
-  let quality = 0.86;
-  let blob;
-  do {
-    blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    quality -= 0.08;
-  } while (blob && blob.size > maxBytes && quality > 0.42);
-  return blob || file;
+function imageExtension(file) {
+  const extension = file.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+  if (extension) return extension;
+  return Object.keys(imageMimeTypes).find((key) => imageMimeTypes[key] === file.type) || "bin";
+}
+
+async function readImageFile(file) {
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error("Unable to read this image."));
+    reader.readAsDataURL(file);
+  });
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("This image format cannot be decoded by this browser."));
+    image.src = dataUrl;
+  });
+}
+
+export async function compressImage(file, maxBytes = 150 * 1024) {
+  try {
+    const image = await readImageFile(file);
+    if (!image.naturalWidth || !image.naturalHeight) return file;
+    const maxSide = 600;
+    const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return file;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+    let quality = 0.82;
+    let blob;
+    do {
+      blob = await new Promise((resolve, reject) => {
+        canvas.toBlob((result) => {
+          if (result) resolve(result);
+          else reject(new Error("Unable to compress this image."));
+        }, "image/jpeg", quality);
+      });
+      if (blob.size <= maxBytes) break;
+      quality -= 0.08;
+    } while (quality >= 0.42);
+    return blob.size <= maxBytes ? blob : file;
+  } catch {
+    return file;
+  }
 }
 
 export async function uploadProductImage(file, shopId, supabase) {
@@ -71,49 +115,44 @@ export async function uploadProductImage(file, shopId, supabase) {
   if (!shopId) throw new Error("Missing shop ID for image upload.");
   if (!supabase) throw new Error("Missing Supabase client.");
 
-  const bitmap = await createImageBitmap(file);
-  let blob;
-  try {
-    if (!bitmap.width || !bitmap.height) {
-      throw new Error("This photo has invalid dimensions.");
-    }
-    const maxSide = 600;
-    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Unable to prepare this photo for upload.");
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-
-    const toJpeg = (quality) => new Promise((resolve, reject) => {
-      canvas.toBlob((result) => {
-        if (result) resolve(result);
-        else reject(new Error("Unable to compress this photo."));
-      }, "image/jpeg", quality);
-    });
-    const maxBytes = 100 * 1024;
-    let quality = 0.8;
-    do {
-      blob = await toJpeg(quality);
-      quality -= 0.08;
-    } while (blob.size > maxBytes && quality >= 0.4);
-
-    if (blob.size > maxBytes) {
-      throw new Error("This photo could not be compressed below 100 KB. Try a smaller image.");
-    }
-  } finally {
-    if (typeof bitmap.close === "function") bitmap.close();
-  }
-
+  const image = file.size <= 400 * 1024 ? file : await compressImage(file, 400 * 1024);
+  const isOriginal = image === file;
   const random = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2, 14);
-  const path = `${shopId}/products/${Date.now()}_${random}.jpg`;
+  const extension = isOriginal ? imageExtension(file) : "jpg";
+  const contentType = isOriginal
+    ? file.type || imageMimeTypes[extension] || "application/octet-stream"
+    : "image/jpeg";
+  const path = `${shopId}/products/${Date.now()}_${random}.${extension}`;
   const { error: uploadError } = await supabase.storage
     .from("product-images")
-    .upload(path, blob, { contentType: "image/jpeg", upsert: false });
+    .upload(path, image, { contentType, upsert: false });
   if (uploadError) throw new Error(uploadError.message);
 
   return supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl;
+}
+
+export async function uploadShopLogo(file, shopId, supabase) {
+  if (!file) throw new Error("No logo file selected.");
+  if (!shopId) throw new Error("Missing shop ID for logo upload.");
+  if (!supabase) throw new Error("Missing Supabase client.");
+
+  const image = file.size <= 400 * 1024 ? file : await compressImage(file, 400 * 1024);
+  const isOriginal = image === file;
+  const extension = isOriginal ? imageExtension(file) : "jpg";
+  const contentType = isOriginal
+    ? file.type || imageMimeTypes[extension] || "application/octet-stream"
+    : "image/jpeg";
+  const path = `logos/${shopId}_${Date.now()}.${extension}`;
+  const { error: uploadError } = await supabase.storage.from("product-images").upload(path, image, {
+    contentType,
+    upsert: true
+  });
+  if (uploadError) throw new Error(uploadError.message);
+
+  const logoUrl = `${supabase.storage.from("product-images").getPublicUrl(path).data.publicUrl}?v=${Date.now()}`;
+  const { error: updateError } = await supabase.from("shops").update({ logo_url: logoUrl }).eq("id", shopId);
+  if (updateError) throw new Error(updateError.message);
+  return logoUrl;
 }
 
 export function customerFill() {

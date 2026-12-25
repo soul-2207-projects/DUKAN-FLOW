@@ -4,7 +4,65 @@ alter table public.shops
   add column if not exists logo_url text,
   add column if not exists activation_pin text,
   add column if not exists theme_key text,
-  add column if not exists festive_banner text;
+  add column if not exists festive_banner text,
+  add column if not exists monthly_fee numeric(12,2) not null default 500 check (monthly_fee >= 0);
+
+drop policy if exists "owned shop product image upload" on storage.objects;
+create policy "owned shop product image upload" on storage.objects for insert
+  with check (
+    bucket_id = 'product-images'
+    and (
+      public.is_super_admin()
+      or exists (
+        select 1 from public.shops s
+        where s.owner_id = auth.uid()
+        and (
+          (storage.foldername(name))[1] = s.id::text
+          or (
+            (storage.foldername(name))[1] = 'logos'
+            and split_part(split_part(name, '/', 2), '_', 1) = s.id::text
+          )
+        )
+      )
+    )
+  );
+drop policy if exists "owned shop product image update" on storage.objects;
+create policy "owned shop product image update" on storage.objects for update using (
+  bucket_id = 'product-images' and (public.is_super_admin() or exists (
+    select 1 from public.shops s where s.owner_id = auth.uid()
+    and (
+      (storage.foldername(name))[1] = s.id::text
+      or (
+        (storage.foldername(name))[1] = 'logos'
+        and split_part(split_part(name, '/', 2), '_', 1) = s.id::text
+      )
+    )
+  ))
+) with check (
+  bucket_id = 'product-images' and (public.is_super_admin() or exists (
+    select 1 from public.shops s where s.owner_id = auth.uid()
+    and (
+      (storage.foldername(name))[1] = s.id::text
+      or (
+        (storage.foldername(name))[1] = 'logos'
+        and split_part(split_part(name, '/', 2), '_', 1) = s.id::text
+      )
+    )
+  ))
+);
+drop policy if exists "owned shop product image delete" on storage.objects;
+create policy "owned shop product image delete" on storage.objects for delete using (
+  bucket_id = 'product-images' and (public.is_super_admin() or exists (
+    select 1 from public.shops s where s.owner_id = auth.uid()
+    and (
+      (storage.foldername(name))[1] = s.id::text
+      or (
+        (storage.foldername(name))[1] = 'logos'
+        and split_part(split_part(name, '/', 2), '_', 1) = s.id::text
+      )
+    )
+  ))
+);
 
 alter table public.shops
   alter column activation_pin set default lpad(floor(random() * 1000000)::integer::text, 6, '0');
