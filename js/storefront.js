@@ -1,7 +1,8 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import {
   esc, formatINR, expandSearchTerm, customerFill, saveCustomerFill,
-  buildWhatsAppBill, buildUpiLink, toast, shopMonogram, normalizeIndianWhatsAppPhone
+  buildWhatsAppBill, buildUpiLink, toast, shopMonogram, normalizeIndianWhatsAppPhone,
+  isGoogleMapsUrl
 } from "./utils.js";
 import { getCuratedFoodImage } from "./foodImages.js";
 
@@ -63,7 +64,7 @@ async function loadShop() {
   app.innerHTML = `<main class="store-main"><div class="skeleton"></div></main>`;
   const { data, error } = await supabase
     .from("shops")
-    .select("id,name,slug,shop_type,whatsapp_number,upi_id,online_payment_enabled,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner,delivery_fee")
+    .select("id,name,slug,shop_type,whatsapp_number,upi_id,online_payment_enabled,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner,delivery_fee,shop_maps_url")
     .eq("slug", slug)
     .maybeSingle();
   if (error || !data) return renderShopUnavailable();
@@ -651,7 +652,14 @@ function openCheckoutWithValues(customer) {
       <label>Name<input name="name" value="${esc(customer.name || "")}" required></label>
       <label>Phone (10 digits)<input name="phone" value="${esc(customer.phone || "")}" pattern="[0-9]{10}" maxlength="10" required></label>
       <label>Order Type<select name="order_type"><option value="delivery" ${customer.order_type === "pickup" ? "" : "selected"}>Delivery</option><option value="pickup" ${customer.order_type === "pickup" ? "selected" : ""}>Self-Pickup</option></select></label>
-      <label id="checkout-address-field">Delivery Address / Hostel & Room<textarea name="address" required>${esc(customer.address || "")}</textarea></label>
+      <div id="checkout-pickup-directions" class="pickup-directions" ${customer.order_type === "pickup" && isGoogleMapsUrl(shop.shop_maps_url) ? "" : "hidden"}>${isGoogleMapsUrl(shop.shop_maps_url) ? `<a class="btn btn-outline" href="${esc(shop.shop_maps_url)}" target="_blank" rel="noopener noreferrer">📍 Directions to Shop</a>` : ""}</div>
+      <div id="checkout-address-field" class="checkout-address-field">
+        <button class="btn btn-outline current-location-button" id="use-current-location" type="button">📍 Use Current Location</button>
+        <label>Delivery Address / Hostel & Room<textarea name="address" required>${esc(customer.address || "")}</textarea></label>
+        <input name="customer_maps_url" type="hidden" value="">
+        <a id="customer-map-pin" class="customer-map-pin" target="_blank" rel="noopener noreferrer" hidden>📍 View location pin</a>
+        <p id="location-message" class="location-message" role="status" aria-live="polite"></p>
+      </div>
       <label>Cooking / Order Instructions<textarea name="instructions" rows="2" maxlength="500" placeholder="e.g. less spicy, extra chutney, call at gate">${esc(customer.instructions || "")}</textarea></label>
       <div class="voucher-entry">
         <label for="checkout-voucher">Voucher Code</label>
@@ -675,14 +683,17 @@ function openCheckoutWithValues(customer) {
   const orderTypeInput = form.elements.order_type;
   const addressInput = form.elements.address;
   const addressField = document.querySelector("#checkout-address-field");
+  const pickupDirections = document.querySelector("#checkout-pickup-directions");
   const updateOrderType = () => {
     const isDelivery = orderTypeInput.value === "delivery";
     addressInput.required = isDelivery;
     addressField.hidden = !isDelivery;
+    pickupDirections.hidden = isDelivery || !isGoogleMapsUrl(shop.shop_maps_url);
     updateCheckoutSummary(subtotal);
   };
   orderTypeInput.addEventListener("change", updateOrderType);
   updateOrderType();
+  document.querySelector("#use-current-location").addEventListener("click", () => locateDeliveryAddress(form));
   document.querySelector("#apply-voucher").addEventListener("click", applyVoucher);
   document.querySelector("#remove-voucher").addEventListener("click", () => {
     appliedVoucher = null;
@@ -710,6 +721,73 @@ function openCheckoutWithValues(customer) {
     }
   });
   form.addEventListener("submit", placeOrder);
+}
+
+async function locateDeliveryAddress(form) {
+  const button = form.querySelector("#use-current-location");
+  const message = form.querySelector("#location-message");
+  const pinLink = form.querySelector("#customer-map-pin");
+  const mapsInput = form.elements.customer_maps_url;
+  const setMessage = (text) => { message.textContent = text; };
+  if (!navigator.geolocation) {
+    setMessage("Location is not available in this browser. Enter your address manually.");
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Finding location…";
+  setMessage("Allow location access when prompted.");
+  try {
+    const position = await new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: false,
+        maximumAge: 60000,
+        timeout: 10000
+      });
+    });
+    const { latitude, longitude } = position.coords;
+    const mapsUrl = `https://maps.google.com/?q=${latitude.toFixed(6)},${longitude.toFixed(6)}`;
+    mapsInput.value = mapsUrl;
+    pinLink.href = mapsUrl;
+    pinLink.hidden = false;
+
+    const reverseUrl = new URL("https://nominatim.openstreetmap.org/reverse");
+    reverseUrl.search = new URLSearchParams({
+      format: "json",
+      lat: String(latitude),
+      lon: String(longitude)
+    });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(reverseUrl, {
+        headers: { Accept: "application/json" },
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error("Address lookup is unavailable.");
+      const result = await response.json();
+      if (!result.display_name) throw new Error("No street address was found for this location.");
+      form.elements.address.value = result.display_name;
+      setMessage("Location added. Add your hostel, room, or landmark to the address.");
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  } catch (error) {
+    const locationErrorMessages = {
+      1: "Location permission was denied. Enter your address manually or allow location access and try again.",
+      2: "Your location is unavailable right now. Enter your address manually or try again.",
+      3: "Finding your location timed out. Enter your address manually or try again."
+    };
+    if (locationErrorMessages[error?.code]) {
+      setMessage(locationErrorMessages[error.code]);
+    } else if (mapsInput.value) {
+      setMessage("The map pin is saved, but the address lookup failed. Enter your address manually.");
+    } else {
+      setMessage("Unable to look up your address. Enter it manually and continue.");
+    }
+  } finally {
+    button.disabled = false;
+    button.textContent = "📍 Use Current Location";
+  }
 }
 
 function checkoutSubtotal() {
@@ -815,6 +893,7 @@ async function placeOrder(event) {
   const method = action === "upi-whatsapp" ? "UPI" : "COD";
   const orderType = String(form.get("order_type") || "delivery");
   const address = orderType === "delivery" ? String(form.get("address") || "").trim() : "";
+  const customerMapsUrl = orderType === "delivery" ? String(form.get("customer_maps_url") || "") : "";
   const instructions = String(form.get("instructions") || "").trim();
   const voucherCode = String(form.get("voucher") || "").trim().toUpperCase();
   if (voucherCode && (!appliedVoucher || appliedVoucher.code !== voucherCode)) {
@@ -843,7 +922,8 @@ async function placeOrder(event) {
     p_items: items,
     p_cancel_token: cancelToken,
     p_order_type: orderType,
-    p_instructions: instructions || null
+    p_instructions: instructions || null,
+    p_customer_maps_url: customerMapsUrl || null
   });
   if (error) {
     closeHandoffWindows(handoffWindows);
@@ -863,7 +943,7 @@ async function placeOrder(event) {
   const placedOrder = Array.isArray(data) ? data[0] : data;
   if (placedOrder?.id) saveCustomerOrder(placedOrder.id, cancelToken);
   else toast("Order placed, but this browser could not save its order details.", "error");
-  const handoff = showReceipt(data, { orderType, address, instructions });
+  const handoff = showReceipt(data, { orderType, address, instructions, mapsUrl: customerMapsUrl });
   if (action === "save-bill") {
     window.setTimeout(() => window.print(), 0);
     return;
@@ -934,6 +1014,7 @@ function showReceipt(result, orderDetails) {
   const orderType = receipt.order_type || orderDetails.orderType;
   const address = receipt.delivery_note || orderDetails.address;
   const instructions = receipt.instructions || orderDetails.instructions;
+  const mapsUrl = receipt.customer_maps_url || orderDetails.mapsUrl;
   const orderTime = formatOrderPlacedTime(receipt.created_at);
   const progress = Math.min(100, Number(receipt.loyalty_progress || 0));
   const upiLink = buildUpiLink(shop.upi_id, shop.name, total, receipt.order_code);
@@ -943,7 +1024,7 @@ function showReceipt(result, orderDetails) {
     receipt.order_code,
     orderItems,
     total,
-    { subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions }
+    { subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions, mapsUrl }
   );
   openSheet(`
     <div class="receipt">
@@ -952,6 +1033,7 @@ function showReceipt(result, orderDetails) {
       <div class="handoff-instructions"><strong>Order status: Pending</strong><ol><li>Your order is saved and waiting for the shop.</li><li>Tap <strong>Send</strong> in WhatsApp to send your order to the shop.</li></ol></div>
       <div class="receipt-line"><span>Order Type</span><strong>${orderType === "pickup" ? "Self-Pickup" : "Delivery"}</strong></div>
       ${orderType === "delivery" ? `<div class="receipt-line"><span>Delivery Address</span><strong>${esc(address)}</strong></div>` : ""}
+      ${orderType === "delivery" && isGoogleMapsUrl(mapsUrl) ? `<div class="receipt-line"><span>Location Pin</span><a href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">📍 Open in Google Maps</a></div>` : ""}
       ${instructions ? `<div class="receipt-line"><span>Instructions</span><strong>${esc(instructions)}</strong></div>` : ""}
       <div class="receipt-line"><span>Order Time</span><strong>${esc(orderTime)}</strong></div>
       ${orderItems.map((item) => `<div class="receipt-line"><span>${esc(item.name)}${item.variant ? ` (${esc(item.variant)})` : ""} × ${item.quantity}</span><strong>${formatINR(item.price * item.quantity)}</strong></div>`).join("")}

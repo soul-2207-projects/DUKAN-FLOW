@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
-import { esc, formatINR, uploadProductImage, uploadShopLogo as uploadShopLogoFile, toast, buildWhatsAppBill, buildUpiLink, shopMonogram } from "./utils.js";
+import { esc, formatINR, uploadProductImage, uploadShopLogo as uploadShopLogoFile, toast, buildWhatsAppBill, buildUpiLink, shopMonogram, isGoogleMapsUrl } from "./utils.js";
 import { getCuratedFoodImage, resolveAutoProductImage } from "./foodImages.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -198,21 +198,24 @@ async function renderOrders(filter = "pending") {
   const labels = { pending: "Pending", confirmed: "Confirmed", completed: "Completed", cancelled: "Cancelled" };
   app.insertAdjacentHTML("beforeend", `<div class="filter-row">${statuses.map((status) => `<button class="chip order-filter ${filter === status ? "active" : ""}" data-filter="${status}"><span>${labels[status]}</span><span class="filter-count" data-count="${status}">—</span></button>`).join("")}</div><div id="order-list"><div class="skeleton"></div></div>`);
   app.querySelectorAll("[data-filter]").forEach((button) => button.addEventListener("click", () => renderOrders(button.dataset.filter)));
-  const [orderResult, ...countResults] = await Promise.all([
+  const [orderResult, blockedResult, ...countResults] = await Promise.all([
     supabase.from("orders")
-      .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,order_type,instructions,payment_method,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
+      .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,customer_maps_url,order_type,instructions,payment_method,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
       .eq("shop_id", shop.id).eq("status", filter).order("created_at", { ascending: false }),
+    supabase.from("blocked_phones").select("phone").eq("shop_id", shop.id),
     ...statuses.map((status) => supabase.from("orders").select("id", { count: "exact", head: true }).eq("shop_id", shop.id).eq("status", status))
   ]);
   const { data: orders, error } = orderResult;
   if (error) return toast(error.message, "error");
+  if (blockedResult.error) return toast(blockedResult.error.message, "error");
+  const blockedPhones = new Set((blockedResult.data || []).map((row) => row.phone));
   countResults.forEach((result, index) => {
     if (result.error) toast(result.error.message, "error");
     document.querySelector(`[data-count="${statuses[index]}"]`).textContent = result.error ? "!" : String(result.count ?? 0);
   });
   const list = document.querySelector("#order-list");
   list.innerHTML = (orders || []).length ? orders.map((order) => `
-    <article class="order-card" data-order="${esc(order.id)}">
+    <article class="order-card" data-order="${esc(order.id)}" data-phone="${esc(order.customer_phone)}">
       <header>
         <div class="order-heading">
           <strong class="order-code">Order #${esc(orderDisplayCode(order))}</strong>
@@ -223,14 +226,15 @@ async function renderOrders(filter = "pending") {
       </header>
       ${order.status === "cancelled" ? `<div class="order-cancellation-banner"><strong>${order.cancelled_by === "customer" ? "Cancelled by Customer" : order.cancelled_by === "shop" ? "Cancelled by Shop" : "Cancelled"} • </strong><time>${esc(formatOrderDateTime(order.cancelled_at))}</time></div>` : ""}
       <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${order.order_type === "pickup" ? "Order Type: Self-Pickup" : `Order Type: Delivery · Address: ${esc(order.delivery_note || "—")}`}</small>${order.instructions ? `<br><small>Cooking / Order Instructions: ${esc(order.instructions)}</small>` : ""}</p>
+      ${order.order_type !== "pickup" && isGoogleMapsUrl(order.customer_maps_url) ? `<a class="btn btn-outline order-map-link" href="${esc(order.customer_maps_url)}" target="_blank" rel="noopener noreferrer">📍 Open in Maps</a>` : ""}
       <p><strong>${esc(order.payment_method)}</strong></p>
       ${renderOrderBreakdown(order)}
-      ${order.status !== "cancelled" ? `<div class="order-actions">
-        ${filter === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
-        ${filter === "confirmed" ? `<button class="btn btn-primary" data-deliver>Mark Delivered & Paid</button>` : ""}
-        ${filter === "pending" || filter === "confirmed" ? `<button class="btn btn-danger" data-cancel>${filter === "pending" ? "Dismiss / Cancel" : "Cancel Order"}</button>` : ""}
-        <button class="btn btn-outline" data-print>Print / Share</button>
-        <button class="btn btn-outline" data-block>Block Phone</button>
+      ${order.status !== "cancelled" || blockedPhones.has(order.customer_phone) ? `<div class="order-actions">
+        ${order.status !== "cancelled" && filter === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
+        ${order.status !== "cancelled" && filter === "confirmed" ? `<button class="btn btn-primary" data-deliver>Mark Delivered & Paid</button>` : ""}
+        ${order.status !== "cancelled" && (filter === "pending" || filter === "confirmed") ? `<button class="btn btn-danger" data-cancel>${filter === "pending" ? "Dismiss / Cancel" : "Cancel Order"}</button>` : ""}
+        ${order.status !== "cancelled" ? `<button class="btn btn-outline" data-print>Print / Share</button>` : ""}
+        ${blockedPhones.has(order.customer_phone) ? `<button class="btn btn-outline" data-unblock>Unblock</button>` : order.status !== "cancelled" ? `<button class="btn btn-outline" data-block>Block Phone</button>` : ""}
       </div>` : ""}
     </article>`).join("") : `<div class="empty-state">No ${esc(filter)} orders</div>`;
   list.querySelectorAll("[data-order]").forEach((card) => {
@@ -241,7 +245,13 @@ async function renderOrders(filter = "pending") {
       const order = (orders || []).find((item) => item.id === card.dataset.order);
       if (order) printDeliverySlip(order);
     });
-    card.querySelector("[data-block]")?.addEventListener("click", () => blockPhone(card.dataset.order));
+    card.querySelector("[data-block]")?.addEventListener("click", () => blockPhone(card.dataset.order, filter));
+    card.querySelector("[data-unblock]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      await unblockPhone(card.dataset.phone, filter);
+      if (button.isConnected) button.disabled = false;
+    });
   });
 }
 
@@ -257,6 +267,7 @@ function printDeliverySlip(order) {
     <p><strong>Customer:</strong> ${esc(order.customer_name)}<br><strong>Phone:</strong> ${esc(order.customer_phone)}<br><strong>Order Type:</strong> ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `<br><strong>Address:</strong> ${esc(order.delivery_note || "—")}`}${order.instructions ? `<br><strong>Cooking / Order Instructions:</strong> ${esc(order.instructions)}` : ""}</p>
     ${renderOrderBreakdown(order)}
     ${order.payment_method === "COD" ? `<h3>COD Amount Due: ${formatINR(order.total_amount)}</h3>` : "<p>Paid via UPI</p>"}
+    ${order.order_type !== "pickup" && isGoogleMapsUrl(order.customer_maps_url) ? `<a class="btn btn-outline order-map-link" href="${esc(order.customer_maps_url)}" target="_blank" rel="noopener noreferrer">📍 Open in Maps</a>` : ""}
     ${shop.upi_id ? `<div id="delivery-upi-qr" style="display:grid;place-items:center"></div>` : ""}
     <div id="delivery-order-qr" style="display:grid;place-items:center;margin-top:12px"></div>
     <button class="btn btn-primary" id="delivery-whatsapp">${order.order_type === "pickup" ? "Share Order on WhatsApp" : "Forward to Delivery Boy on WhatsApp"}</button>
@@ -271,7 +282,7 @@ function printDeliverySlip(order) {
     bindLogoFallbacks(slip);
   }
   slip.querySelector("#delivery-whatsapp").addEventListener("click", () => {
-    const details = `${shop.name} Order\nOrder #${orderCode}\nPlaced ${orderTime}\n${order.customer_name}\n${order.customer_phone}\nOrder Type: ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `\nDelivery Address: ${order.delivery_note || "—"}`}${order.instructions ? `\nCooking / Order Instructions: ${order.instructions}` : ""}\nCOD: ${formatINR(order.total_amount)}`;
+    const details = `${shop.name} Order\nOrder #${orderCode}\nPlaced ${orderTime}\n${order.customer_name}\n${order.customer_phone}\nOrder Type: ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `\nDelivery Address: ${order.delivery_note || "—"}${isGoogleMapsUrl(order.customer_maps_url) ? `\nGoogle Maps Pin: ${order.customer_maps_url}` : ""}`}${order.instructions ? `\nCooking / Order Instructions: ${order.instructions}` : ""}\nCOD: ${formatINR(order.total_amount)}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(details)}`, "_blank");
   });
   window.print();
@@ -303,11 +314,46 @@ async function changeOrder(id, status) {
   renderOrders(status === "confirmed" ? "confirmed" : status === "completed" ? "completed" : "cancelled");
 }
 
-async function blockPhone(orderId) {
-  const { data: order } = await supabase.from("orders").select("customer_phone").eq("id", orderId).single();
-  if (!order) return;
+async function blockPhone(orderId, filter) {
+  const { data: order, error: orderError } = await supabase.from("orders").select("customer_phone").eq("id", orderId).eq("shop_id", shop.id).single();
+  if (orderError) return toast(orderError.message, "error");
   const { error } = await supabase.from("blocked_phones").insert({ shop_id: shop.id, phone: order.customer_phone });
-  if (error) toast(error.message, "error"); else toast("Phone blocked");
+  if (error) return toast(error.message, "error");
+  toast("Phone blocked");
+  await renderOrders(filter);
+}
+
+async function unblockPhone(phone, refreshOrdersFilter = null) {
+  const { error } = await supabase.from("blocked_phones").delete()
+    .eq("shop_id", shop.id)
+    .eq("phone", phone);
+  if (error) return toast(error.message, "error");
+  toast(`+91 ${phone} unblocked`);
+  await renderBlockedPhones();
+  if (refreshOrdersFilter) await renderOrders(refreshOrdersFilter);
+}
+
+async function renderBlockedPhones() {
+  const target = document.querySelector("#blocked-list-items");
+  if (!target) return;
+  const { data, error } = await supabase.from("blocked_phones")
+    .select("phone")
+    .eq("shop_id", shop.id)
+    .order("created_at", { ascending: false });
+  if (error) {
+    target.innerHTML = `<p class="blocked-list-error">Unable to load blocked numbers.</p>`;
+    return toast(error.message, "error");
+  }
+  target.innerHTML = data?.length
+    ? data.map((row) => `<div class="blocked-number-row"><strong>+91 ${esc(row.phone)}</strong><button class="btn btn-outline" type="button" data-unblock-phone="${esc(row.phone)}">Unblock</button></div>`).join("")
+    : `<p class="blocked-list-empty">No blocked numbers.</p>`;
+  target.querySelectorAll("[data-unblock-phone]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      await unblockPhone(button.dataset.unblockPhone);
+      if (button.isConnected) button.disabled = false;
+    });
+  });
 }
 
 async function renderProducts() {
@@ -905,6 +951,12 @@ function renderProfile() {
         <label for="shop-delivery-fee">Delivery Fee (₹)<input id="shop-delivery-fee" name="delivery_fee" type="number" min="0" step="1" value="${esc(shop.delivery_fee ?? 0)}" required></label>
         <small>Set 0 for Free Delivery</small>
       </div>
+      <div class="shop-maps-setting">
+        <label for="shop-maps-url">Shop Google Maps Link<input id="shop-maps-url" name="shop_maps_url" type="url" value="${esc(shop.shop_maps_url || "")}" placeholder="https://maps.google.com/?q=..."></label>
+        <button class="btn btn-outline" id="use-shop-location" type="button">📍 Use Current Shop Location</button>
+        <small>Self-Pickup customers can use this link for directions.</small>
+        <p id="shop-location-message" class="location-message" role="status" aria-live="polite"></p>
+      </div>
       <label>Address<textarea name="address">${esc(shop.address || "")}</textarea></label>
       <label>Open / Closed<select name="is_open"><option value="true" ${shop.is_open ? "selected" : ""}>Open</option><option value="false" ${!shop.is_open ? "selected" : ""}>Closed</option></select></label>
       ${themeChooserMarkup(shop.theme_key)}
@@ -920,7 +972,11 @@ function renderProfile() {
         <button class="btn btn-primary" type="submit">Update Password</button>
       </form>
     </section>
-    <div class="panel-card" id="blocked-list"><h3>Blocked Phones</h3></div>`);
+    <section class="panel-card blocked-numbers-panel" id="blocked-list">
+      <h3>Blocked Numbers</h3>
+      <p>Customers on this list cannot place orders until unblocked.</p>
+      <div id="blocked-list-items"><p>Loading blocked numbers…</p></div>
+    </section>`);
   new QRCode(document.querySelector("#counter-qr"), { text: storeUrl, width: 220, height: 220 });
   bindThemeChooser(document.querySelector("#shop-profile"));
   bindLogoFallbacks(app);
@@ -935,6 +991,7 @@ function renderProfile() {
   });
   document.querySelector("#shop-logo-file").addEventListener("change", uploadShopLogo);
   document.querySelector("#remove-shop-logo").addEventListener("click", removeShopLogo);
+  document.querySelector("#use-shop-location").addEventListener("click", setShopMapsFromCurrentLocation);
   document.querySelector("#shop-password-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const formElement = event.currentTarget;
@@ -967,6 +1024,10 @@ function renderProfile() {
     if (!Number.isInteger(deliveryFee) || deliveryFee < 0) {
       return toast("Delivery fee must be a whole number of ₹0 or more.", "error");
     }
+    const shopMapsUrl = String(form.get("shop_maps_url") || "").trim();
+    if (shopMapsUrl && !isGoogleMapsUrl(shopMapsUrl)) {
+      return toast("Enter a valid HTTPS Google Maps link.", "error");
+    }
     const payload = {
       name: form.get("name"),
       shop_type: form.get("shop_type"),
@@ -974,16 +1035,50 @@ function renderProfile() {
       upi_id: form.get("upi"),
       delivery_fee: deliveryFee,
       address: form.get("address"),
+      shop_maps_url: shopMapsUrl || null,
       is_open: form.get("is_open") === "true",
       theme_key: form.get("theme_key"),
       festive_banner: String(form.get("festive_banner") || "").trim() || null
     };
     const { error } = await supabase.from("shops").update(payload).eq("id", shop.id);
-    if (error) toast(error.message, "error"); else { shop = { ...shop, ...payload }; toast("Profile and delivery fee updated"); renderProfile(); }
+    if (error) toast(error.message, "error"); else { shop = { ...shop, ...payload }; toast("Shop profile updated"); renderProfile(); }
   });
-  supabase.from("blocked_phones").select("phone").eq("shop_id", shop.id).then(({ data }) => {
-    document.querySelector("#blocked-list").insertAdjacentHTML("beforeend", (data || []).map((row) => `<p>${esc(row.phone)}</p>`).join("") || "<p>None</p>");
-  });
+  renderBlockedPhones();
+}
+
+async function setShopMapsFromCurrentLocation() {
+  const button = document.querySelector("#use-shop-location");
+  const input = document.querySelector("#shop-maps-url");
+  const message = document.querySelector("#shop-location-message");
+  if (!navigator.geolocation) {
+    message.textContent = "Location is not available in this browser. Paste a Google Maps link instead.";
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Finding location…";
+  message.textContent = "Allow location access when prompted.";
+  try {
+    const position = await new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: false,
+        maximumAge: 60000,
+        timeout: 10000
+      });
+    });
+    const { latitude, longitude } = position.coords;
+    input.value = `https://maps.google.com/?q=${latitude.toFixed(6)},${longitude.toFixed(6)}`;
+    message.textContent = "Shop location added. Save Profile to publish the directions link.";
+  } catch (error) {
+    const messages = {
+      1: "Location permission was denied. Paste a Google Maps link or allow location access and try again.",
+      2: "Your location is unavailable right now. Paste a Google Maps link or try again.",
+      3: "Finding your location timed out. Paste a Google Maps link or try again."
+    };
+    message.textContent = messages[error?.code] || "Unable to find your location. Paste a Google Maps link or try again.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "📍 Use Current Shop Location";
+  }
 }
 
 function initializeStarterPasswordNotice() {

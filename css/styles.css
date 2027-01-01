@@ -215,6 +215,12 @@ a{color:inherit}
 .empty-cart-message{padding:14px;border-radius:10px;background:#FFF5F6;color:#9F3440;font-size:13px}
 .checkout-form{display:grid;gap:12px}
 .checkout-form [hidden]{display:none}
+.checkout-address-field{display:grid;gap:8px}
+.current-location-button{justify-self:start;padding:8px 11px;font-size:12px}
+.location-message{min-height:0;margin:0;color:#64748B;font-size:11px}
+.customer-map-pin{justify-self:start;color:var(--primary);font-size:12px;font-weight:700;text-decoration:none}
+.pickup-directions{display:flex}
+.pickup-directions .btn{padding:8px 11px;font-size:12px}
 .checkout-form label,.auth-card label{display:grid;gap:7px;color:#475569;font-size:12px;font-weight:700}
 .checkout-form input,.checkout-form select,.checkout-form textarea,.auth-card input{width:100%;border:1px solid #DDE2E8;border-radius:10px;background:#fff;padding:12px;color:var(--ink);outline:none;transition:.18s ease}
 .checkout-form input:focus,.checkout-form textarea:focus,.auth-card input:focus,.form-grid input:focus,.form-grid select:focus,.form-grid textarea:focus{border-color:#F1A1A7;box-shadow:0 0 0 4px rgba(226,55,68,.08)}
@@ -413,6 +419,15 @@ a{color:inherit}
 .order-total-lines .order-final-line strong{color:#0F172A;font-size:13px;font-weight:800}
 .order-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .order-actions .btn{flex:1;min-width:120px}
+.order-map-link{display:inline-flex;width:max-content;margin:0 0 10px;padding:8px 11px;font-size:12px;text-decoration:none}
+.shop-maps-setting{display:grid;justify-items:start;gap:8px}
+.shop-maps-setting label{width:100%}
+.shop-maps-setting .btn{padding:8px 11px;font-size:12px}
+.shop-maps-setting small,.blocked-numbers-panel>p{color:#64748B;font-size:11px}
+.blocked-number-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #E5E7EB}
+.blocked-number-row strong{font-size:13px}
+.blocked-number-row .btn{padding:7px 10px;font-size:12px}
+.blocked-list-empty,.blocked-list-error{margin:8px 0 0;color:#64748B;font-size:12px}
 .order-cancellation-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0;border:1px solid #F4B8BE;border-radius:10px;background:#FFF1F2;padding:10px 12px;color:#9F2430;font-size:12px;font-weight:800}
 .order-cancellation-banner time{font-size:11px;font-weight:700}
 .table-wrap{overflow-x:auto;border:1px solid #E5E7EB;border-radius:14px;background:#fff}

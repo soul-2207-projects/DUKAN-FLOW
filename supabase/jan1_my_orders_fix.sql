@@ -1,6 +1,9 @@
 begin;
 
-create or replace function public.get_customer_orders_by_tokens(p_shop_id uuid, p_tokens uuid[])
+drop function if exists public.get_customer_orders_by_tokens(uuid, uuid[]);
+drop function if exists public.get_customer_orders_by_tokens(uuid, text[]);
+
+create or replace function public.get_customer_orders_by_tokens(p_shop_id uuid, p_tokens text[])
 returns jsonb
 language plpgsql
 security definer
@@ -30,13 +33,15 @@ begin
   ) order by o.created_at desc), '[]'::jsonb)
   into v_orders
   from public.orders o
-  where o.shop_id = p_shop_id and o.cancel_token = any(p_tokens);
+  where o.shop_id = p_shop_id and o.cancel_token::text = any(p_tokens);
 
   return v_orders;
 end;
 $$;
 
-revoke all on function public.get_customer_orders_by_tokens(uuid, uuid[]) from public;
-grant execute on function public.get_customer_orders_by_tokens(uuid, uuid[]) to anon, authenticated;
+revoke all on function public.get_customer_orders_by_tokens(uuid, text[]) from public;
+grant execute on function public.get_customer_orders_by_tokens(uuid, text[]) to anon, authenticated;
+
+notify pgrst, 'reload schema';
 
 commit;

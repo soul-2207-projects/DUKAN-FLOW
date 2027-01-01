@@ -172,6 +172,16 @@ export function normalizeIndianWhatsAppPhone(raw) {
   return digits;
 }
 
+export function isGoogleMapsUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return url.protocol === "https:" &&
+      ["maps.google.com", "google.com", "www.google.com", "maps.app.goo.gl"].includes(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summary = null) {
   const normalizedPhone = normalizeIndianWhatsAppPhone(phone);
   const subtotal = Number(summary?.subtotal ?? items.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0));
@@ -184,7 +194,12 @@ export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summ
     ...(summary?.orderType
       ? [
         `Order Type: ${summary.orderType === "pickup" ? "Self-Pickup" : "Delivery"}`,
-        ...(summary.orderType === "delivery" ? [`Delivery Address: ${summary.address || "Not provided"}`] : [])
+        ...(summary.orderType === "delivery"
+          ? [
+            `Delivery Address: ${summary.address || "Not provided"}`,
+            ...(summary.mapsUrl ? [`Google Maps Pin: ${summary.mapsUrl}`] : [])
+          ]
+          : [])
       ]
       : []),
     ...(summary?.instructions ? [`Cooking / Order Instructions: ${summary.instructions}`] : []),
