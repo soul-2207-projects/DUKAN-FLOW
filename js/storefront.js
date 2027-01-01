@@ -509,32 +509,47 @@ function renderCustomerOrders(target, savedOrders, orders) {
     const order = orders.find((item) => item.id === button.dataset.reorder);
     button.addEventListener("click", () => order && reorderCustomerOrder(order));
   });
-  target.querySelectorAll("[data-customer-cancel]").forEach((button) => {
-    const order = orders.find((item) => item.id === button.dataset.customerCancel);
-    const saved = savedOrders.find((item) => item.id === button.dataset.customerCancel);
-    button.addEventListener("click", async () => {
-      if (!order || !saved) return;
-      button.disabled = true;
-      let cancelError;
-      try {
-        ({ error: cancelError } = await supabase.rpc("cancel_customer_order", {
-          p_order_id: order.id,
-          p_cancel_token: saved.cancel_token
-        }));
-      } catch (requestError) {
-        toast(requestError instanceof Error ? requestError.message : "Unable to cancel this order.", "error");
-        button.disabled = false;
-        return;
-      }
-      if (cancelError) {
-        toast(cancelError.message, "error");
-        button.disabled = false;
-        return;
-      }
-      toast("Order cancelled");
-      await refreshCustomerOrders(target, savedOrders);
-    });
-  });
+}
+
+async function cancelCustomerOrder(button) {
+  const orderId = button.dataset.customerCancel;
+  const saved = readSavedCustomerOrders().find((order) => order.id === orderId);
+  if (!orderId || !saved) {
+    toast("Unable to find the saved cancellation details for this order.", "error");
+    return;
+  }
+
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = "Cancelling...";
+  let error;
+  try {
+    ({ error } = await supabase.rpc("cancel_customer_order", {
+      p_order_id: orderId,
+      p_token: saved.cancel_token
+    }));
+  } catch (requestError) {
+    toast(requestError instanceof Error ? requestError.message : "Unable to cancel this order.", "error");
+    button.disabled = false;
+    button.textContent = originalText;
+    return;
+  }
+  if (error) {
+    toast(error.message, "error");
+    button.disabled = false;
+    button.textContent = originalText;
+    return;
+  }
+
+  recordCustomerOrderStatuses([{ id: orderId, status: "cancelled" }]);
+  const card = button.closest(".customer-order-card");
+  const status = card?.querySelector(".customer-order-status");
+  if (status) {
+    status.textContent = "Cancelled";
+    status.className = "customer-order-status status-cancelled";
+  }
+  button.remove();
+  toast("Order cancelled successfully.");
 }
 
 function showOrderConfirmed(order) {
@@ -1127,8 +1142,13 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("focus", pollCustomerOrderStatuses);
 
 document.addEventListener("click", (event) => {
-  const button = event.target.closest("#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump]");
+  if (!(event.target instanceof Element)) return;
+  const button = event.target.closest("#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump],[data-customer-cancel]");
   if (!button) return;
+  if (button.hasAttribute("data-customer-cancel")) {
+    cancelCustomerOrder(button);
+    return;
+  }
   if (button.id === "header-cart" || button.id === "open-cart") {
     openCheckout();
     return;

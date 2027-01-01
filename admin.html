@@ -29,6 +29,12 @@
     <main id="admin-app" aria-label="Shop administration dashboard" aria-live="polite"></main>
   </div>
   <nav id="admin-nav" class="bottom-nav" aria-label="Partner dashboard navigation"></nav>
+  <template id="admin-order-search-template">
+    <div class="order-search">
+      <input id="order-search-input" type="search" placeholder="Search by Order #, customer name, or phone..." aria-label="Search orders" autocomplete="off">
+      <button class="order-search-clear" id="clear-order-search" type="button" aria-label="Clear order search" hidden>×</button>
+    </div>
+  </template>
   <script type="module" src="js/admin.js"></script>
 </body>
 </html>

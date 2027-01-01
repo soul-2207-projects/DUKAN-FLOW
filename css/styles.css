@@ -379,6 +379,11 @@ a{color:inherit}
 .order-filter{display:inline-flex;align-items:center;gap:8px}
 .filter-count{min-width:21px;height:21px;display:inline-grid;place-items:center;border-radius:999px;background:#F1F5F9;color:#475569;padding:0 5px;font-size:10px;font-weight:800}
 .order-filter.active .filter-count{background:rgba(255,255,255,.2);color:#fff}
+.order-search{position:relative;margin:12px 0 10px}
+.order-search input{width:100%;min-height:44px;border:1px solid #DDE2E8;border-radius:11px;background:#fff;padding:10px 44px 10px 13px;color:var(--ink);outline:none}
+.order-search input:focus{border-color:#F1A1A7;box-shadow:0 0 0 3px rgba(226,55,68,.08)}
+.order-search-clear{position:absolute;top:50%;right:7px;width:32px;height:32px;transform:translateY(-50%);border:0;border-radius:8px;background:transparent;color:#64748B;font-size:22px;line-height:1}
+.order-search-clear[hidden]{display:none}
 .scanner-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .scanner-panel-head small{display:block;margin-top:4px;color:#64748B}
 .bottom-nav{position:fixed;z-index:50;bottom:0;left:0;right:0;height:74px;display:flex;overflow-x:auto;border-top:1px solid #E5E7EB;background:rgba(255,255,255,.96);box-shadow:0 -4px 18px rgba(15,23,42,.04);backdrop-filter:blur(12px);scrollbar-width:none}
@@ -394,7 +399,9 @@ a{color:inherit}
 .filter-row{display:flex;gap:7px;margin:12px 0;overflow-x:auto;scrollbar-width:none}
 .filter-row::-webkit-scrollbar{display:none}
 .filter-row .chip.active{background:var(--primary)}
-.order-card{margin-bottom:10px;border:1px solid #E5E7EB;border-radius:14px;background:#fff;padding:14px}
+.order-card{margin-bottom:10px;border:1px solid #E5E7EB;border-radius:14px;background:#fff;padding:14px;transition:opacity 180ms ease,transform 180ms ease}
+.order-card.is-removing{opacity:0;transform:translateY(-6px)}
+@media(prefers-reduced-motion:reduce){.order-card{transition:none}}
 .order-card header{display:flex;justify-content:space-between;color:var(--ink)}
 .order-heading{display:grid;gap:3px}
 .order-card header .order-code{color:var(--primary);font-size:14px;font-weight:800}

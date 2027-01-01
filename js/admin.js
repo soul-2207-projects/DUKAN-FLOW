@@ -7,7 +7,11 @@ const app = document.querySelector("#admin-app");
 const nav = document.querySelector("#admin-nav");
 let user, shop, activeTab = "orders";
 let ownedShops = [];
+let activeOrderFilter = "pending";
+let orderSearchQuery = "";
 const starterPasswordNoticeKey = "dukanflow_starter_password_notice_dismissed";
+const orderStatuses = ["all", "pending", "confirmed", "completed", "cancelled"];
+const orderStatusLabels = { all: "All", pending: "Pending", confirmed: "Confirmed", completed: "Delivered", cancelled: "Cancelled" };
 
 const tabs = [
   ["orders", "Orders", `<svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>`],
@@ -192,18 +196,41 @@ async function renderTab() {
   if (activeTab === "profile") renderProfile();
 }
 
-async function renderOrders(filter = "pending") {
+async function renderOrders(filter = activeOrderFilter) {
+  activeOrderFilter = filter;
   head("Orders");
-  const statuses = ["pending", "confirmed", "completed", "cancelled"];
-  const labels = { pending: "Pending", confirmed: "Confirmed", completed: "Completed", cancelled: "Cancelled" };
-  app.insertAdjacentHTML("beforeend", `<div class="filter-row">${statuses.map((status) => `<button class="chip order-filter ${filter === status ? "active" : ""}" data-filter="${status}"><span>${labels[status]}</span><span class="filter-count" data-count="${status}">—</span></button>`).join("")}</div><div id="order-list"><div class="skeleton"></div></div>`);
+  app.append(document.querySelector("#admin-order-search-template").content.cloneNode(true));
+  app.insertAdjacentHTML("beforeend", `<div class="filter-row">${orderStatuses.map((status) => `<button class="chip order-filter ${filter === status ? "active" : ""}" data-filter="${status}"><span>${orderStatusLabels[status]}</span><span class="filter-count" data-count="${status}">—</span></button>`).join("")}</div><div id="order-list"><div class="skeleton"></div></div>`);
   app.querySelectorAll("[data-filter]").forEach((button) => button.addEventListener("click", () => renderOrders(button.dataset.filter)));
+  const searchInput = app.querySelector("#order-search-input");
+  const clearSearchButton = app.querySelector("#clear-order-search");
+  searchInput.value = orderSearchQuery;
+  clearSearchButton.hidden = !orderSearchQuery;
+  searchInput.addEventListener("input", () => {
+    orderSearchQuery = searchInput.value;
+    clearSearchButton.hidden = !orderSearchQuery;
+    applyOrderSearch(document.querySelector("#order-list"), filter, orderSearchQuery);
+  });
+  clearSearchButton.addEventListener("click", () => {
+    orderSearchQuery = "";
+    searchInput.value = "";
+    clearSearchButton.hidden = true;
+    applyOrderSearch(document.querySelector("#order-list"), filter, orderSearchQuery);
+    searchInput.focus();
+  });
+  const makeCountQuery = (status) => {
+    let query = supabase.from("orders").select("id", { count: "exact", head: true }).eq("shop_id", shop.id);
+    if (status !== "all") query = query.eq("status", status);
+    return query;
+  };
+  let ordersQuery = supabase.from("orders")
+    .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,customer_maps_url,order_type,instructions,payment_method,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
+    .eq("shop_id", shop.id);
+  if (filter !== "all") ordersQuery = ordersQuery.eq("status", filter);
   const [orderResult, blockedResult, ...countResults] = await Promise.all([
-    supabase.from("orders")
-      .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,customer_maps_url,order_type,instructions,payment_method,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
-      .eq("shop_id", shop.id).eq("status", filter).order("created_at", { ascending: false }),
+    ordersQuery.order("created_at", { ascending: false }),
     supabase.from("blocked_phones").select("phone").eq("shop_id", shop.id),
-    ...statuses.map((status) => supabase.from("orders").select("id", { count: "exact", head: true }).eq("shop_id", shop.id).eq("status", status))
+    ...orderStatuses.map(makeCountQuery)
   ]);
   const { data: orders, error } = orderResult;
   if (error) return toast(error.message, "error");
@@ -211,11 +238,11 @@ async function renderOrders(filter = "pending") {
   const blockedPhones = new Set((blockedResult.data || []).map((row) => row.phone));
   countResults.forEach((result, index) => {
     if (result.error) toast(result.error.message, "error");
-    document.querySelector(`[data-count="${statuses[index]}"]`).textContent = result.error ? "!" : String(result.count ?? 0);
+    document.querySelector(`[data-count="${orderStatuses[index]}"]`).textContent = result.error ? "!" : String(result.count ?? 0);
   });
   const list = document.querySelector("#order-list");
   list.innerHTML = (orders || []).length ? orders.map((order) => `
-    <article class="order-card" data-order="${esc(order.id)}" data-phone="${esc(order.customer_phone)}">
+    <article class="order-card" data-order="${esc(order.id)}" data-phone="${esc(order.customer_phone)}" data-order-search="${esc(`Order #${orderDisplayCode(order)} ${orderDisplayCode(order)} ${order.customer_name || ""} ${order.customer_phone || ""}`.toLocaleLowerCase())}">
       <header>
         <div class="order-heading">
           <strong class="order-code">Order #${esc(orderDisplayCode(order))}</strong>
@@ -230,17 +257,18 @@ async function renderOrders(filter = "pending") {
       <p><strong>${esc(order.payment_method)}</strong></p>
       ${renderOrderBreakdown(order)}
       ${order.status !== "cancelled" || blockedPhones.has(order.customer_phone) ? `<div class="order-actions">
-        ${order.status !== "cancelled" && filter === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
-        ${order.status !== "cancelled" && filter === "confirmed" ? `<button class="btn btn-primary" data-deliver>Mark Delivered & Paid</button>` : ""}
-        ${order.status !== "cancelled" && (filter === "pending" || filter === "confirmed") ? `<button class="btn btn-danger" data-cancel>${filter === "pending" ? "Dismiss / Cancel" : "Cancel Order"}</button>` : ""}
+        ${order.status === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
+        ${order.status === "confirmed" ? `<button class="btn btn-primary" data-deliver>Mark Delivered & Paid</button>` : ""}
+        ${order.status === "pending" || order.status === "confirmed" ? `<button class="btn btn-danger" data-cancel>${order.status === "pending" ? "Dismiss / Cancel" : "Cancel Order"}</button>` : ""}
         ${order.status !== "cancelled" ? `<button class="btn btn-outline" data-print>Print / Share</button>` : ""}
         ${blockedPhones.has(order.customer_phone) ? `<button class="btn btn-outline" data-unblock>Unblock</button>` : order.status !== "cancelled" ? `<button class="btn btn-outline" data-block>Block Phone</button>` : ""}
       </div>` : ""}
-    </article>`).join("") : `<div class="empty-state">No ${esc(filter)} orders</div>`;
+    </article>`).join("") : `<div class="empty-state">${esc(orderEmptyMessage(filter))}</div>`;
+  applyOrderSearch(list, filter, orderSearchQuery);
   list.querySelectorAll("[data-order]").forEach((card) => {
-    card.querySelector("[data-confirm]")?.addEventListener("click", () => changeOrder(card.dataset.order, "confirmed"));
-    card.querySelector("[data-deliver]")?.addEventListener("click", () => changeOrder(card.dataset.order, "completed"));
-    card.querySelector("[data-cancel]")?.addEventListener("click", () => changeOrder(card.dataset.order, "cancelled"));
+    card.querySelector("[data-confirm]")?.addEventListener("click", () => changeOrder(card.dataset.order, "confirmed", filter, card));
+    card.querySelector("[data-deliver]")?.addEventListener("click", () => changeOrder(card.dataset.order, "completed", filter, card));
+    card.querySelector("[data-cancel]")?.addEventListener("click", () => changeOrder(card.dataset.order, "cancelled", filter, card));
     card.querySelector("[data-print]")?.addEventListener("click", () => {
       const order = (orders || []).find((item) => item.id === card.dataset.order);
       if (order) printDeliverySlip(order);
@@ -253,6 +281,33 @@ async function renderOrders(filter = "pending") {
       if (button.isConnected) button.disabled = false;
     });
   });
+}
+
+function applyOrderSearch(list, filter, query) {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const cards = [...list.querySelectorAll(".order-card")];
+  const matchingCards = cards.filter((card) => card.dataset.orderSearch.includes(normalizedQuery));
+  cards.forEach((card) => {
+    card.hidden = !card.dataset.orderSearch.includes(normalizedQuery);
+  });
+
+  const searchEmpty = list.querySelector("[data-order-search-empty]");
+  if (normalizedQuery && cards.length && !matchingCards.length) {
+    if (!searchEmpty) list.insertAdjacentHTML("beforeend", `<div class="empty-state" data-order-search-empty>No orders match your search.</div>`);
+  } else {
+    searchEmpty?.remove();
+  }
+  const emptyState = list.querySelector(".empty-state");
+  if (emptyState && !cards.length && normalizedQuery) {
+    emptyState.textContent = orderEmptyMessage(filter, true);
+  } else if (emptyState && !cards.length) {
+    emptyState.textContent = orderEmptyMessage(filter);
+  }
+}
+
+function orderEmptyMessage(filter, searching = false) {
+  const scope = filter === "all" ? "orders" : `${orderStatusLabels[filter].toLowerCase()} orders`;
+  return `No ${scope}${searching ? " match your search." : ""}`;
 }
 
 function printDeliverySlip(order) {
@@ -307,11 +362,25 @@ function formatOrderDateTime(value) {
   });
 }
 
-async function changeOrder(id, status) {
+async function changeOrder(id, status, filter = activeOrderFilter, card = null) {
+  const actionButtons = card?.querySelectorAll("[data-confirm], [data-deliver], [data-cancel]") || [];
+  actionButtons.forEach((button) => { button.disabled = true; });
   const { error } = await supabase.rpc("update_order_status", { p_order_id: id, p_new_status: status });
-  if (error) return toast(error.message, "error");
-  toast(status === "completed" ? "Order delivered" : status === "cancelled" ? "Order cancelled" : "Order updated");
-  renderOrders(status === "confirmed" ? "confirmed" : status === "completed" ? "completed" : "cancelled");
+  if (error) {
+    actionButtons.forEach((button) => { button.disabled = false; });
+    return toast(error.message, "error");
+  }
+  toast(status === "completed" ? "Order delivered" : status === "cancelled" ? "Order cancelled" : status === "confirmed" ? "Order confirmed" : "Order updated");
+
+  if (activeTab === "orders" && activeOrderFilter === filter && filter !== "all" && card?.isConnected) {
+    card.classList.add("is-removing");
+    await new Promise((resolve) => window.setTimeout(resolve, 180));
+  }
+  if (activeTab === "orders") {
+    await renderOrders();
+  } else if (activeTab === "stats") {
+    await renderStats();
+  }
 }
 
 async function blockPhone(orderId, filter) {
