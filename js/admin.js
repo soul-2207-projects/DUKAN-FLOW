@@ -45,7 +45,7 @@ async function init() {
     window.location.assign(url.href);
   });
   const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData.session) return location.href = "login.html";
+  if (!sessionData.session) return location.href = "/login";
   user = sessionData.session.user;
   const { data: profile, error: profileError } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
   if (profileError) {
@@ -53,8 +53,8 @@ async function init() {
     app.innerHTML = `<div class="empty-state">Unable to load your partner profile.</div>`;
     return;
   }
-  if (profile?.role === "super_admin") return location.href = "superadmin.html";
-  if (profile?.role !== "shopkeeper") return location.href = "login.html";
+  if (profile?.role === "super_admin") return location.href = "/superadmin";
+  if (profile?.role !== "shopkeeper") return location.href = "/login";
 
   let ownerQuery = supabase.from("shops").select("*");
   ownerQuery = user.email
@@ -81,7 +81,7 @@ async function init() {
     user = null;
     shop = null;
     ownedShops = [];
-    window.location.replace("login.html?reason=paused");
+    window.location.replace("/login?reason=paused");
     return;
   }
   shop = shopRow;
@@ -99,7 +99,7 @@ async function logout() {
   activeTab = "orders";
   app.replaceChildren();
   nav.replaceChildren();
-  window.location.replace("login.html");
+  window.location.replace("/login");
 }
 
 function renderShopSwitcher() {
@@ -311,7 +311,7 @@ function orderEmptyMessage(filter, searching = false) {
 }
 
 function printDeliverySlip(order) {
-  const storeUrl = `${location.origin}${location.pathname.replace("admin.html","")}index.html?shop=${encodeURIComponent(shop.slug)}`;
+  const storeUrl = `${location.origin}/?shop=${encodeURIComponent(shop.slug)}`;
   const orderCode = orderDisplayCode(order);
   const orderTime = formatOrderDateTime(order.created_at);
   const slip = document.createElement("div");
@@ -965,7 +965,7 @@ async function renderVoucherList() {
       </article>`;
     }).join("")}</div>` : `<p class="empty-state">No vouchers yet. Create one above to get started.</p>`}`;
   const shareMessages = new Map((vouchers || []).map((voucher) => {
-    const shareMessage = `${shop.name}: Use voucher ${voucher.code} for ${formatINR(voucher.discount_amount)} off${Number(voucher.min_order_amount) ? ` on orders above ${formatINR(voucher.min_order_amount)}` : ""}. ${location.origin}${location.pathname.replace("admin.html", "")}index.html?shop=${encodeURIComponent(shop.slug)}`;
+    const shareMessage = `${shop.name}: Use voucher ${voucher.code} for ${formatINR(voucher.discount_amount)} off${Number(voucher.min_order_amount) ? ` on orders above ${formatINR(voucher.min_order_amount)}` : ""}. ${location.origin}/?shop=${encodeURIComponent(shop.slug)}`;
     return [voucher.id, shareMessage];
   }));
   target.querySelectorAll("[data-voucher-toggle]").forEach((input) => input.addEventListener("change", async () => {

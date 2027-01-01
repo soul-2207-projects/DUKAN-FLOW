@@ -43,7 +43,7 @@ function renderLanding() {
       <img class="platform-brand-logo landing-brand-logo" src="assets/dukanava-logo.png.png" alt="Dukanava">
       <h1>Dukanava</h1>
       <p>Your neighborhood shop, now just a tap away.</p>
-      <a class="btn btn-primary" href="login.html" style="display:inline-block;text-decoration:none">Partner Portal</a>
+      <a class="btn btn-primary" href="/login" style="display:inline-block;text-decoration:none">Partner Portal</a>
     </section></main>`;
 }
 

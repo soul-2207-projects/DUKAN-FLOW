@@ -20,9 +20,9 @@ async function init() {
   document.querySelector("#superadmin-logout").addEventListener("click", logout);
   document.querySelector("#superadmin-change-password").addEventListener("click", openPasswordChange);
   const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData.session) return location.href = "login.html";
+  if (!sessionData.session) return location.href = "/login";
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", sessionData.session.user.id).maybeSingle();
-  if (profile?.role !== "super_admin") return location.href = "login.html";
+  if (profile?.role !== "super_admin") return location.href = "/login";
   render();
 }
 
@@ -30,7 +30,7 @@ async function logout() {
   const { error } = await supabase.auth.signOut();
   if (error) return toast(error.message, "error");
   app.replaceChildren();
-  window.location.replace("login.html");
+  window.location.replace("/login");
 }
 
 function openPasswordChange() {
@@ -136,7 +136,7 @@ async function render() {
         <button class="btn ${shop.online_payment_enabled === true ? "btn-success-outline" : "btn-outline"}" type="button" data-online-payment aria-pressed="${shop.online_payment_enabled === true}">Online Payment: ${shop.online_payment_enabled === true ? "ON" : "OFF"}</button>
         <button class="btn ${shop.subscription_status === "paused" ? "btn-success-outline" : ["active", "trial"].includes(shop.subscription_status) ? "btn-danger-outline" : "btn-outline"}" data-pause ${["active", "trial", "paused"].includes(shop.subscription_status) ? "" : "disabled"}>${shop.subscription_status === "paused" ? "Activate Shop" : ["active", "trial"].includes(shop.subscription_status) ? "Deactivate Shop" : "Expired"}</button>
         <button class="btn btn-outline" data-extend>Extend +30 Days</button>
-        <a class="btn btn-outline" style="text-align:center;text-decoration:none" href="index.html?shop=${encodeURIComponent(shop.slug)}" target="_blank">Open Storefront</a>
+        <a class="btn btn-outline" style="text-align:center;text-decoration:none" href="/?shop=${encodeURIComponent(shop.slug)}" target="_blank">Open Storefront</a>
         <button class="btn btn-primary" type="button" data-shop-tools>Manage Stock</button>
       </div>
     </article>`;
@@ -263,7 +263,7 @@ function generateTemporaryPassword() {
 }
 
 async function copyWhatsAppLoginDetails(shop, password) {
-  const loginUrl = new URL("login.html", window.location.href).href;
+  const loginUrl = new URL("/login", window.location.origin).href;
   const details = [
     `${shop.name} login details`,
     `Login: ${loginUrl}`,
@@ -977,7 +977,7 @@ function openOnboard() {
           toast(uploadError instanceof Error ? uploadError.message : "Logo upload failed", "error");
         }
       }
-      const url = `${location.origin}${location.pathname.replace("superadmin.html","")}index.html?shop=${encodeURIComponent(slug)}`;
+      const url = `${location.origin}/?shop=${encodeURIComponent(slug)}`;
       backdrop.querySelector("#onboard-result").innerHTML = `
         <div class="panel-card onboard-success-card"><strong>Shop created</strong><p><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p><p class="${authSetupError ? "form-message" : "form-message success"}">${authSetupError ? `Shop created, but login setup failed: ${esc(authSetupError)}. Use Set / Reset Password on the shop card to retry.` : "Shopkeeper login is ready. Share the starter password securely."}</p>${authSetupError ? "" : `<button class="btn btn-outline" id="copy-onboard-login" type="button">Copy WhatsApp Login Details</button>`}<div id="onboard-qr"></div></div>`;
       new QRCode(backdrop.querySelector("#onboard-qr"), { text: url, width: 180, height: 180 });

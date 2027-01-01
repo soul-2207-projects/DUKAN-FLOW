@@ -85,7 +85,7 @@ async function redirectForUser(user) {
       return;
     }
   }
-  location.href = profile?.role === "super_admin" ? "superadmin.html" : "admin.html";
+  location.href = profile?.role === "super_admin" ? "/superadmin" : "/admin";
 }
 
 function escapeLikePattern(value) {
@@ -128,7 +128,7 @@ resetForm.addEventListener("submit", async (event) => {
   try {
     const email = String(new FormData(resetForm).get("email")).trim();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/login.html?recovery=1`
+      redirectTo: `${window.location.origin}/login?recovery=1`
     });
     if (error) throw error;
     resetMessage.classList.add("success");
