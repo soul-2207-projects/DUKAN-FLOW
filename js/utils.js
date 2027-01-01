@@ -203,6 +203,12 @@ export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summ
       ]
       : []),
     ...(summary?.instructions ? [`Cooking / Order Instructions: ${summary.instructions}`] : []),
+    ...(summary?.paymentMode
+      ? [
+        `Payment Mode: ${summary.paymentMode}`,
+        ...(summary.paymentMode.startsWith("UPI") ? ["Please attach your UPI payment screenshot when sending this order."] : [])
+      ]
+      : []),
     "",
     ...items.map((item) => `${item.name}${item.variant ? ` (${item.variant})` : ""} × ${item.quantity} - ${formatINR(item.price * item.quantity)}`)
   ].join("\n");
@@ -224,9 +230,8 @@ export function buildUpiLink(upiId, name, amount, orderCode) {
     pa: upiId || "",
     pn: name || "Dukanava Shop",
     am: Number(amount || 0).toFixed(2),
-    tr: orderCode || "",
-    tn: `Dukanava order ${orderCode || ""}`,
-    cu: "INR"
+    cu: "INR",
+    tn: `Order ${orderCode || ""}`
   });
   return `upi://pay?${params}`;
 }

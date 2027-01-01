@@ -224,7 +224,7 @@ async function renderOrders(filter = activeOrderFilter) {
     return query;
   };
   let ordersQuery = supabase.from("orders")
-    .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,customer_maps_url,order_type,instructions,payment_method,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
+    .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,customer_maps_url,order_type,instructions,payment_method,payment_mode,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
     .eq("shop_id", shop.id);
   if (filter !== "all") ordersQuery = ordersQuery.eq("status", filter);
   const [orderResult, blockedResult, ...countResults] = await Promise.all([
@@ -254,7 +254,7 @@ async function renderOrders(filter = activeOrderFilter) {
       ${order.status === "cancelled" ? `<div class="order-cancellation-banner"><strong>${order.cancelled_by === "customer" ? "Cancelled by Customer" : order.cancelled_by === "shop" ? "Cancelled by Shop" : "Cancelled"} • </strong><time>${esc(formatOrderDateTime(order.cancelled_at))}</time></div>` : ""}
       <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${order.order_type === "pickup" ? "Order Type: Self-Pickup" : `Order Type: Delivery · Address: ${esc(order.delivery_note || "—")}`}</small>${order.instructions ? `<br><small>Cooking / Order Instructions: ${esc(order.instructions)}</small>` : ""}</p>
       ${order.order_type !== "pickup" && isGoogleMapsUrl(order.customer_maps_url) ? `<a class="btn btn-outline order-map-link" href="${esc(order.customer_maps_url)}" target="_blank" rel="noopener noreferrer">📍 Open in Maps</a>` : ""}
-      <p><strong>${esc(order.payment_method)}</strong></p>
+      <p><strong>${esc(order.payment_mode || (order.payment_method === "UPI" ? `UPI Prepayment — ${formatINR(order.total_amount)}` : "Cash on Delivery"))}</strong></p>
       ${renderOrderBreakdown(order)}
       ${order.status !== "cancelled" || blockedPhones.has(order.customer_phone) ? `<div class="order-actions">
         ${order.status === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
@@ -998,7 +998,7 @@ async function renderVoucherList() {
 
 function renderProfile() {
   head("Counter QR & Profile");
-  const storeUrl = `${window.location.origin}/?shop=${shop.slug}`;
+  const storeUrl = `${window.location.origin}/?shop=${encodeURIComponent(shop.slug)}`;
   app.insertAdjacentHTML("beforeend", `
     <div class="panel-card counter-poster" id="counter-poster">${shopLogoMarkup("poster-shop-logo")}<h2>${esc(shop.name)}</h2><p>Scan to order</p><div id="counter-qr" style="display:grid;place-items:center"></div></div>
     <section class="panel-card shop-link-card">
@@ -1007,6 +1007,7 @@ function renderProfile() {
       <div class="shop-link-actions"><button class="btn btn-outline" id="open-shop-link" type="button"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h5"/></svg>Open Shop</button><button class="btn btn-outline" id="share-shop-link" type="button"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 01-9 8.4 9.1 9.1 0 01-4-.9L3 21l1.5-4.2a8.4 8.4 0 117.5-13.7 8.4 8.4 0 019 8.4z"/><path d="M8.5 9.2c.4 2.5 2 4.1 4.5 4.8"/></svg>Share on WhatsApp</button></div>
     </section>
     <button class="btn btn-primary" id="print-qr">Print A5 Counter QR Poster</button>
+    <button class="btn btn-outline" id="download-counter-poster" type="button">Download Counter QR Poster</button>
     <button class="btn btn-outline" id="share-status">Share on WhatsApp Status</button>
     <button class="btn btn-outline dashboard-logout profile-logout" id="profile-logout" type="button"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 012 2v14a2 2 0 01-2 2h-6"/></svg>Logout</button>
     <form id="shop-profile" class="form-grid" style="margin-top:12px">
@@ -1014,7 +1015,9 @@ function renderProfile() {
       <label>Shop Name<input name="name" value="${esc(shop.name)}" required></label>
       <label>Shop Type<input name="shop_type" value="${esc(shop.shop_type || "")}"></label>
       <label>WhatsApp Number<input name="whatsapp" value="${esc(shop.whatsapp_number || "")}" pattern="[0-9]{10,12}"></label>
-      <label>UPI ID<input name="upi" value="${esc(shop.upi_id || "")}"></label>
+      <label>UPI ID<input name="upi" value="${esc(shop.upi_id || "")}" placeholder="shop@okaxis"></label>
+      <label class="profile-payment-toggle"><span>Enable Online UPI Payments</span><input name="online_payment_enabled" type="checkbox" value="true" ${shop.online_payment_enabled === true ? "checked" : ""}></label>
+      <label>Require UPI Prepayment for orders above ₹<input name="prepay_min_amount" type="number" min="0" step="0.01" value="${esc(shop.prepay_min_amount ?? 0)}"><small>Set to 0 to never make UPI prepayment mandatory.</small></label>
       <div class="delivery-fee-setting">
         <strong>Delivery Fee</strong>
         <label for="shop-delivery-fee">Delivery Fee (₹)<input id="shop-delivery-fee" name="delivery_fee" type="number" min="0" step="1" value="${esc(shop.delivery_fee ?? 0)}" required></label>
@@ -1050,6 +1053,7 @@ function renderProfile() {
   bindThemeChooser(document.querySelector("#shop-profile"));
   bindLogoFallbacks(app);
   document.querySelector("#print-qr").addEventListener("click", () => window.print());
+  document.querySelector("#download-counter-poster").addEventListener("click", (event) => downloadCounterPoster(storeUrl, event.currentTarget));
   document.querySelector("#share-status").addEventListener("click", () => window.open(`https://wa.me/?text=${encodeURIComponent(storeUrl)}`, "_blank"));
   document.querySelector("#profile-logout").addEventListener("click", logout);
   document.querySelector("#copy-shop-link").addEventListener("click", () => copyShopLink(storeUrl));
@@ -1093,6 +1097,15 @@ function renderProfile() {
     if (!Number.isInteger(deliveryFee) || deliveryFee < 0) {
       return toast("Delivery fee must be a whole number of ₹0 or more.", "error");
     }
+    const prepayMinAmount = Number(form.get("prepay_min_amount"));
+    const upiId = String(form.get("upi") || "").trim();
+    const onlinePaymentEnabled = form.get("online_payment_enabled") === "true";
+    if (!Number.isFinite(prepayMinAmount) || prepayMinAmount < 0) {
+      return toast("UPI prepayment threshold must be ₹0 or more.", "error");
+    }
+    if (prepayMinAmount > 0 && (!onlinePaymentEnabled || !upiId)) {
+      return toast("Enable online UPI payments and enter a UPI ID before setting a prepayment threshold.", "error");
+    }
     const shopMapsUrl = String(form.get("shop_maps_url") || "").trim();
     if (shopMapsUrl && !isGoogleMapsUrl(shopMapsUrl)) {
       return toast("Enter a valid HTTPS Google Maps link.", "error");
@@ -1101,7 +1114,9 @@ function renderProfile() {
       name: form.get("name"),
       shop_type: form.get("shop_type"),
       whatsapp_number: form.get("whatsapp"),
-      upi_id: form.get("upi"),
+      upi_id: upiId || null,
+      online_payment_enabled: onlinePaymentEnabled,
+      prepay_min_amount: prepayMinAmount,
       delivery_fee: deliveryFee,
       address: form.get("address"),
       shop_maps_url: shopMapsUrl || null,
@@ -1113,6 +1128,126 @@ function renderProfile() {
     if (error) toast(error.message, "error"); else { shop = { ...shop, ...payload }; toast("Shop profile updated"); renderProfile(); }
   });
   renderBlockedPhones();
+}
+
+async function downloadCounterPoster(storeUrl, button) {
+  if (!window.QRCode) return toast("QR code generator is unavailable. Please reload and try again.", "error");
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = "Preparing poster…";
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1800;
+    canvas.height = 2550;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("This browser cannot create the poster image.");
+
+    context.fillStyle = "#FFFFFF";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#E7EBF0";
+    context.lineWidth = 8;
+    context.strokeRect(36, 36, canvas.width - 72, canvas.height - 72);
+
+    const centerX = canvas.width / 2;
+    const logoSize = 240;
+    const logoTop = 170;
+    if (shop.logo_url) {
+      const logo = await loadPosterImage(shop.logo_url);
+      context.save();
+      context.beginPath();
+      context.arc(centerX, logoTop + logoSize / 2, logoSize / 2, 0, Math.PI * 2);
+      context.clip();
+      const scale = Math.max(logoSize / logo.naturalWidth, logoSize / logo.naturalHeight);
+      const width = logo.naturalWidth * scale;
+      const height = logo.naturalHeight * scale;
+      context.drawImage(logo, centerX - width / 2, logoTop + (logoSize - height) / 2, width, height);
+      context.restore();
+    } else {
+      context.fillStyle = "#FFF1F2";
+      context.beginPath();
+      context.arc(centerX, logoTop + logoSize / 2, logoSize / 2, 0, Math.PI * 2);
+      context.fill();
+      context.fillStyle = "#E23744";
+      context.font = "800 76px Arial, sans-serif";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(shopMonogram(shop.name), centerX, logoTop + logoSize / 2);
+    }
+
+    let titleSize = 100;
+    context.textAlign = "center";
+    context.textBaseline = "alphabetic";
+    context.fillStyle = "#172033";
+    do {
+      context.font = `800 ${titleSize}px Arial, sans-serif`;
+      if (context.measureText(shop.name).width <= 1560) break;
+      titleSize -= 4;
+    } while (titleSize > 48);
+    context.fillText(shop.name, centerX, 560);
+    context.fillStyle = "#64748B";
+    context.font = "500 48px Arial, sans-serif";
+    context.fillText("Scan to browse our menu and place your order", centerX, 660);
+
+    const qrHost = document.createElement("div");
+    new window.QRCode(qrHost, {
+      text: storeUrl,
+      width: 1080,
+      height: 1080,
+      correctLevel: window.QRCode.CorrectLevel.H
+    });
+    const qrCanvas = qrHost.querySelector("canvas");
+    if (!qrCanvas) throw new Error("Unable to generate the shop QR code.");
+    const qrSize = 1080;
+    const qrX = (canvas.width - qrSize) / 2;
+    const qrY = 790;
+    context.fillStyle = "#FFFFFF";
+    context.fillRect(qrX - 40, qrY - 40, qrSize + 80, qrSize + 80);
+    context.strokeStyle = "#E7EBF0";
+    context.lineWidth = 4;
+    context.strokeRect(qrX - 40, qrY - 40, qrSize + 80, qrSize + 80);
+    context.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+
+    context.fillStyle = "#172033";
+    const footer = "Scan to View Menu & Order on WhatsApp • 0% Commission";
+    let footerSize = 58;
+    context.font = `700 ${footerSize}px Arial, sans-serif`;
+    while (context.measureText(footer).width > canvas.width - 160 && footerSize > 42) {
+      footerSize -= 2;
+      context.font = `700 ${footerSize}px Arial, sans-serif`;
+    }
+    context.fillText(footer, centerX, 2110);
+    context.fillStyle = "#94A3B8";
+    context.font = "500 38px Arial, sans-serif";
+    context.fillText("Powered by Dukanava", centerX, 2200);
+
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob((result) => {
+        if (result) resolve(result);
+        else reject(new Error("Unable to export the poster image."));
+      }, "image/png");
+    });
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = `${String(shop.slug || "shop").replace(/[^a-z0-9-]/gi, "-")}-qr-poster.png`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+  } catch (error) {
+    toast(error instanceof Error ? error.message : "Unable to download the counter QR poster.", "error");
+  } finally {
+    button.disabled = false;
+    button.textContent = originalText;
+  }
+}
+
+function loadPosterImage(src) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Unable to load the shop logo for the poster."));
+    image.src = src;
+  });
 }
 
 async function setShopMapsFromCurrentLocation() {

@@ -88,7 +88,7 @@ async function loadShop() {
   app.innerHTML = `<main class="store-main"><div class="skeleton"></div></main>`;
   const { data, error } = await supabase
     .from("shops")
-    .select("id,name,slug,shop_type,whatsapp_number,upi_id,online_payment_enabled,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner,delivery_fee,shop_maps_url")
+    .select("id,name,slug,shop_type,whatsapp_number,upi_id,online_payment_enabled,prepay_min_amount,address,logo_url,accent_color,is_open,subscription_status,subscription_ends_at,created_at,updated_at,theme_key,festive_banner,delivery_fee,shop_maps_url")
     .eq("slug", slug)
     .maybeSingle();
   if (error || !data) return renderShopUnavailable();
@@ -688,6 +688,8 @@ function openCheckoutWithValues(customer) {
   const rows = Object.values(cart);
   const subtotal = rows.reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0);
   const deliveryFee = customer.order_type === "pickup" ? 0 : Number(shop.delivery_fee || 0);
+  const initialTotal = Math.max(0, subtotal) + deliveryFee;
+  const initialPrepaymentRequired = requiresUpiPrepayment(initialTotal);
   openSheet(`
     <div class="sheet-head"><h3>Checkout</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     ${rows.length ? rows.map((row) => `<div class="cart-row checkout-cart-row"><div><strong>${esc(row.variant.product.name)}</strong><small>${esc(row.variant.label)} · ${formatINR(row.variant.price)}</small></div><div class="checkout-cart-controls"><button type="button" data-cart-minus="${esc(row.variant.id)}" aria-label="Remove one">−</button><span>${row.quantity}</span><button type="button" data-cart-plus="${esc(row.variant.id)}" aria-label="Add one">+</button></div><strong>${formatINR(row.quantity * row.variant.price)}</strong></div>`).join("") : `<p class="empty-cart-message">Your cart is empty. Add an item to continue.</p>`}
@@ -716,8 +718,9 @@ function openCheckoutWithValues(customer) {
         <div class="checkout-summary-row checkout-final-row"><strong>Grand Total</strong><strong id="checkout-final-total">${formatINR(Math.max(0, subtotal) + deliveryFee)}</strong></div>
       </div>
       <div class="checkout-actions">
-        ${shop.online_payment_enabled === true ? `<button class="btn btn-primary btn-wide" type="submit" data-order-action="upi-whatsapp" ${rows.length && shop.upi_id ? "" : "disabled"}>${shop.upi_id ? "Pay Online (UPI) &amp; Share on WhatsApp" : "Online payment unavailable"}</button>` : ""}
-        <button class="btn btn-outline btn-wide" type="submit" data-order-action="cod-whatsapp" ${rows.length ? "" : "disabled"}>Order &amp; Share on WhatsApp (COD)</button>
+        <p id="prepay-required-badge" class="prepay-required-badge" role="status" ${initialPrepaymentRequired ? "" : "hidden"}>Orders ${formatINR(Number(shop.prepay_min_amount))}+ require UPI prepayment</p>
+        ${shop.online_payment_enabled === true || (shop.upi_id && Number(shop.prepay_min_amount) > 0) ? `<button class="btn btn-primary btn-wide${initialPrepaymentRequired ? " prepay-selected" : ""}" type="submit" data-order-action="upi-whatsapp" aria-pressed="${initialPrepaymentRequired}" ${rows.length && shop.upi_id ? "" : "disabled"}>${shop.upi_id ? `Pay ${formatINR(initialTotal)} via UPI` : "Online payment unavailable"}</button>` : ""}
+        <button class="btn btn-outline btn-wide" type="submit" data-order-action="cod-whatsapp" aria-pressed="false" ${rows.length && !initialPrepaymentRequired ? "" : "disabled"}>Order &amp; Share on WhatsApp (COD)</button>
         <button class="btn btn-outline btn-wide" type="submit" data-order-action="save-bill" ${rows.length ? "" : "disabled"}>Save / Download Bill</button>
       </div>
     </form>`);
@@ -860,6 +863,30 @@ function updateCheckoutSummary(subtotal = checkoutSubtotal()) {
   const grandTotal = Math.max(0, subtotal - discount) + deliveryFee;
   finalTotal.textContent = formatINR(grandTotal);
   removeButton.hidden = !appliedVoucher;
+  const prepaymentRequired = requiresUpiPrepayment(grandTotal);
+  const prepaymentBadge = document.querySelector("#prepay-required-badge");
+  const upiButton = document.querySelector('[data-order-action="upi-whatsapp"]');
+  const codButton = document.querySelector('[data-order-action="cod-whatsapp"]');
+  if (prepaymentBadge) {
+    prepaymentBadge.textContent = `Orders ${formatINR(Number(shop.prepay_min_amount))}+ require UPI prepayment`;
+    prepaymentBadge.hidden = !prepaymentRequired;
+  }
+  if (upiButton) {
+    upiButton.textContent = shop.upi_id ? `Pay ${formatINR(grandTotal)} via UPI` : "Online payment unavailable";
+    upiButton.disabled = !shop.upi_id || !Object.keys(cart).length;
+    upiButton.setAttribute("aria-pressed", String(prepaymentRequired));
+    upiButton.classList.toggle("prepay-selected", prepaymentRequired);
+  }
+  if (codButton) {
+    codButton.disabled = !Object.keys(cart).length || prepaymentRequired;
+    codButton.setAttribute("aria-pressed", "false");
+  }
+}
+
+function requiresUpiPrepayment(total) {
+  const threshold = Number(shop?.prepay_min_amount || 0);
+  return Boolean(shop?.upi_id && threshold > 0 &&
+    Math.round(Number(total) * 100) >= Math.round(threshold * 100));
 }
 
 async function applyVoucher() {
@@ -927,14 +954,17 @@ async function placeOrder(event) {
   const phone = String(form.get("phone"));
   if (!/^\d{10}$/.test(phone)) return toast("Enter a valid 10-digit phone number", "error");
   const action = event.submitter?.dataset.orderAction || "cod-whatsapp";
-  if (action === "upi-whatsapp" && shop.online_payment_enabled !== true) {
+  const orderType = String(form.get("order_type") || "delivery");
+  const estimatedTotal = Math.max(0, checkoutSubtotal() - Number(appliedVoucher?.discount_amount || 0)) +
+    (orderType === "pickup" ? 0 : Number(shop.delivery_fee || 0));
+  const prepaymentRequired = requiresUpiPrepayment(estimatedTotal);
+  if (action === "upi-whatsapp" && shop.online_payment_enabled !== true && !prepaymentRequired) {
     return toast("Online payments are not enabled for this shop.", "error");
   }
-  if (action === "upi-whatsapp" && !shop.upi_id) {
+  if ((action === "upi-whatsapp" || prepaymentRequired) && !shop.upi_id) {
     return toast("Online payments are not configured for this shop.", "error");
   }
-  const method = action === "upi-whatsapp" ? "UPI" : "COD";
-  const orderType = String(form.get("order_type") || "delivery");
+  const method = prepaymentRequired || action === "upi-whatsapp" ? "UPI" : "COD";
   const address = orderType === "delivery" ? String(form.get("address") || "").trim() : "";
   const customerMapsUrl = orderType === "delivery" ? String(form.get("customer_maps_url") || "") : "";
   const instructions = String(form.get("instructions") || "").trim();
@@ -971,11 +1001,7 @@ async function placeOrder(event) {
   if (error) {
     closeHandoffWindows(handoffWindows);
     orderButtons.forEach((button) => { button.disabled = orderButtonStates.get(button); });
-    if (submitter) submitter.textContent = submitter.dataset.orderAction === "upi-whatsapp"
-      ? "Pay Online (UPI) & Share on WhatsApp"
-      : submitter.dataset.orderAction === "save-bill"
-        ? "Save / Download Bill"
-        : "Order & Share on WhatsApp (COD)";
+    updateCheckoutSummary();
     if (appliedVoucher) {
       appliedVoucher = null;
       setVoucherMessage(error.message, "error");
@@ -1054,6 +1080,7 @@ function showReceipt(result, orderDetails) {
   const total = Number(receipt.total_amount ?? (Math.max(0, subtotal - discount) + deliveryFee));
   const voucherCode = receipt.voucher_code || appliedVoucher?.code || "";
   const method = receipt.payment_method || "COD";
+  const paymentMode = method === "UPI" ? `UPI Prepayment — ${formatINR(total)}` : "Cash on Delivery";
   const orderType = receipt.order_type || orderDetails.orderType;
   const address = receipt.delivery_note || orderDetails.address;
   const instructions = receipt.instructions || orderDetails.instructions;
@@ -1067,7 +1094,7 @@ function showReceipt(result, orderDetails) {
     receipt.order_code,
     orderItems,
     total,
-    { subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions, mapsUrl }
+    { subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions, mapsUrl, paymentMode }
   );
   openSheet(`
     <div class="receipt">
@@ -1084,11 +1111,11 @@ function showReceipt(result, orderDetails) {
       ${discount ? `<div class="receipt-line"><span>Voucher Discount${voucherCode ? ` · ${esc(voucherCode)}` : ""}</span><strong>−${formatINR(discount)}</strong></div>` : ""}
       <div class="receipt-line"><span>Delivery Fee</span><strong>${deliveryFee > 0 ? formatINR(deliveryFee) : "FREE"}</strong></div>
       <div class="receipt-line"><strong>Grand Total</strong><strong>${formatINR(total)}</strong></div>
-      <small>Payment: ${esc(method)}</small>
+      <div class="receipt-line"><span>Payment Mode</span><strong>${esc(paymentMode)}</strong></div>
       <div class="milestone"><span style="width:${progress}%"></span></div>
       <small>Customer milestone progress</small>
-      ${method === "UPI" && shop.upi_id && window.QRCode ? `<div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div>` : ""}
-      <div class="receipt-actions"><button class="btn btn-primary btn-wide" id="receipt-handoff" type="button">${method === "UPI" ? "Pay via UPI & Send Order" : "Open WhatsApp to Send Order"}</button><button class="btn btn-outline btn-wide" id="print-bill" type="button">Save / Download Bill</button></div>
+      ${method === "UPI" && shop.upi_id && window.QRCode ? `<div class="receipt-upi-payment"><strong>Pay ${formatINR(total)} via UPI</strong><div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div><small>Scan to pay the exact amount. Please attach your payment screenshot when sending this order in WhatsApp.</small></div>` : ""}
+      <div class="receipt-actions"><button class="btn btn-primary btn-wide" id="receipt-handoff" type="button">${method === "UPI" ? `Pay ${formatINR(total)} via UPI & Send Order` : "Open WhatsApp to Send Order"}</button><button class="btn btn-outline btn-wide" id="print-bill" type="button">Save / Download Bill</button></div>
     </div>`);
   document.querySelectorAll(".receipt-shop-logo[src]").forEach((image) => image.addEventListener("error", () => {
     const fallback = document.createElement("span");

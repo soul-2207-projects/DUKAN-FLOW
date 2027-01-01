@@ -244,7 +244,12 @@ a{color:inherit}
 .checkout-final-row strong{color:#0F172A;font-size:14px}
 .checkout-actions{display:grid;gap:8px}
 .checkout-actions .btn{min-height:46px}
+.prepay-required-badge{margin:0;border:1px solid #F4C7A1;border-radius:10px;background:#FFF7ED;padding:10px 12px;color:#9A3412;font-size:12px;font-weight:800;text-align:center}
+.checkout-actions .prepay-selected{box-shadow:0 0 0 3px rgba(19,121,87,.16)}
 .receipt-actions{display:grid;gap:8px;margin-top:12px}
+.receipt-upi-payment{margin:12px 0;border:1px solid #B7E4CC;border-radius:12px;background:#F0FBF5;padding:12px;text-align:center}
+.receipt-upi-payment>strong{color:#145A3B}
+.receipt-upi-payment small{display:block;color:#475569;line-height:1.5}
 .handoff-instructions{margin:12px 0;border:1px solid #B7E4CC;border-radius:12px;background:#F0FBF5;padding:12px;color:#145A3B;font-size:12px;line-height:1.5}
 .handoff-instructions ol{margin:8px 0 0;padding-left:20px}
 .handoff-instructions li+li{margin-top:5px}
@@ -448,6 +453,9 @@ a{color:inherit}
 .form-grid{display:grid;grid-template-columns:1fr;gap:12px}
 .form-grid label{display:grid;gap:7px;color:#475569;font-size:12px;font-weight:700}
 .form-grid input,.form-grid select,.form-grid textarea{width:100%;min-height:44px;border:1px solid #DDE2E8;border-radius:10px;background:#fff;padding:10px 12px;color:var(--ink);outline:none;transition:.18s ease}
+.form-grid .profile-payment-toggle{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #E5E7EB;border-radius:10px;padding:11px 12px}
+.form-grid .profile-payment-toggle input{width:20px;min-height:20px;margin:0;accent-color:#137957}
+.form-grid label>small{color:#64748B;font-size:11px;font-weight:500}
 .form-grid textarea{min-height:80px;resize:vertical}
 .delivery-fee-setting{grid-column:1/-1;display:grid;gap:8px;border:1px solid #F3B7BC;border-radius:12px;background:#FFF7F7;padding:14px}
 .delivery-fee-setting>strong{color:#9F2430;font-size:14px}
