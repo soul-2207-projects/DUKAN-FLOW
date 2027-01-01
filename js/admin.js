@@ -200,7 +200,7 @@ async function renderOrders(filter = "pending") {
   app.querySelectorAll("[data-filter]").forEach((button) => button.addEventListener("click", () => renderOrders(button.dataset.filter)));
   const [orderResult, ...countResults] = await Promise.all([
     supabase.from("orders")
-      .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,payment_method,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
+      .select("id,shop_id,order_code,customer_name,customer_phone,delivery_note,order_type,instructions,payment_method,status,items,subtotal_amount,discount_amount,delivery_fee,total_amount,created_at,cancelled_by,cancelled_at")
       .eq("shop_id", shop.id).eq("status", filter).order("created_at", { ascending: false }),
     ...statuses.map((status) => supabase.from("orders").select("id", { count: "exact", head: true }).eq("shop_id", shop.id).eq("status", status))
   ]);
@@ -222,13 +222,13 @@ async function renderOrders(filter = "pending") {
         <small>${esc(order.status)}</small>
       </header>
       ${order.status === "cancelled" ? `<div class="order-cancellation-banner"><strong>${order.cancelled_by === "customer" ? "Cancelled by Customer" : order.cancelled_by === "shop" ? "Cancelled by Shop" : "Cancelled"} • </strong><time>${esc(formatOrderDateTime(order.cancelled_at))}</time></div>` : ""}
-      <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${esc(order.delivery_note)}</small></p>
+      <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${order.order_type === "pickup" ? "Order Type: Self-Pickup" : `Order Type: Delivery · Address: ${esc(order.delivery_note || "—")}`}</small>${order.instructions ? `<br><small>Cooking / Order Instructions: ${esc(order.instructions)}</small>` : ""}</p>
       <p><strong>${esc(order.payment_method)}</strong></p>
       ${renderOrderBreakdown(order)}
       ${order.status !== "cancelled" ? `<div class="order-actions">
         ${filter === "pending" ? `<button class="btn btn-primary" data-confirm>Confirm Order</button>` : ""}
         ${filter === "confirmed" ? `<button class="btn btn-primary" data-deliver>Mark Delivered & Paid</button>` : ""}
-        ${filter === "pending" || filter === "confirmed" ? `<button class="btn btn-danger" data-cancel>Cancel Order</button>` : ""}
+        ${filter === "pending" || filter === "confirmed" ? `<button class="btn btn-danger" data-cancel>${filter === "pending" ? "Dismiss / Cancel" : "Cancel Order"}</button>` : ""}
         <button class="btn btn-outline" data-print>Print / Share</button>
         <button class="btn btn-outline" data-block>Block Phone</button>
       </div>` : ""}
@@ -254,12 +254,12 @@ function printDeliverySlip(order) {
   slip.innerHTML = `
     <div class="receipt-branding">${shopLogoMarkup("receipt-shop-logo")}<h2>${esc(shop.name)}</h2></div>
     <div class="delivery-order-meta"><strong>Order #${esc(orderCode)}</strong><time datetime="${esc(order.created_at || "")}">Placed ${esc(orderTime)}</time></div>
-    <p><strong>Customer:</strong> ${esc(order.customer_name)}<br><strong>Phone:</strong> ${esc(order.customer_phone)}<br><strong>Address:</strong> ${esc(order.delivery_note)}</p>
+    <p><strong>Customer:</strong> ${esc(order.customer_name)}<br><strong>Phone:</strong> ${esc(order.customer_phone)}<br><strong>Order Type:</strong> ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `<br><strong>Address:</strong> ${esc(order.delivery_note || "—")}`}${order.instructions ? `<br><strong>Cooking / Order Instructions:</strong> ${esc(order.instructions)}` : ""}</p>
     ${renderOrderBreakdown(order)}
     ${order.payment_method === "COD" ? `<h3>COD Amount Due: ${formatINR(order.total_amount)}</h3>` : "<p>Paid via UPI</p>"}
     ${shop.upi_id ? `<div id="delivery-upi-qr" style="display:grid;place-items:center"></div>` : ""}
     <div id="delivery-order-qr" style="display:grid;place-items:center;margin-top:12px"></div>
-    <button class="btn btn-primary" id="delivery-whatsapp">Forward to Delivery Boy on WhatsApp</button>
+    <button class="btn btn-primary" id="delivery-whatsapp">${order.order_type === "pickup" ? "Share Order on WhatsApp" : "Forward to Delivery Boy on WhatsApp"}</button>
   `;
   document.body.appendChild(slip);
   if (window.QRCode) {
@@ -271,7 +271,7 @@ function printDeliverySlip(order) {
     bindLogoFallbacks(slip);
   }
   slip.querySelector("#delivery-whatsapp").addEventListener("click", () => {
-    const details = `${shop.name} Delivery\nOrder #${orderCode}\nPlaced ${orderTime}\n${order.customer_name}\n${order.customer_phone}\n${order.delivery_note}\nCOD: ${formatINR(order.total_amount)}`;
+    const details = `${shop.name} Order\nOrder #${orderCode}\nPlaced ${orderTime}\n${order.customer_name}\n${order.customer_phone}\nOrder Type: ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `\nDelivery Address: ${order.delivery_note || "—"}`}${order.instructions ? `\nCooking / Order Instructions: ${order.instructions}` : ""}\nCOD: ${formatINR(order.total_amount)}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(details)}`, "_blank");
   });
   window.print();
@@ -762,8 +762,8 @@ async function renderStats() {
       <div class="kpi-grid revenue-kpi-grid">
         <div class="kpi revenue-kpi"><small>Total Orders</small><strong>${notCancelledOrders.length}</strong><span>${completedOrders.length} completed</span></div>
         <div class="kpi revenue-kpi"><small>Total Revenue</small><strong>${formatINR(sumAmounts(completedOrders))}</strong><span>Delivered &amp; paid</span></div>
+        <div class="kpi revenue-kpi"><small>Today's Collection (₹)</small><strong>${formatINR(sumAmounts(todayCompleted))}</strong><span>Delivered &amp; paid today</span></div>
         <div class="kpi revenue-kpi pending-revenue"><small>Pending Revenue</small><strong>${formatINR(sumAmounts(pendingOrders))}</strong><span>Not yet delivered</span></div>
-        <div class="kpi revenue-kpi"><small>Today's Revenue</small><strong>${formatINR(sumAmounts(todayCompleted))}</strong><span>Completed today</span></div>
         <div class="kpi revenue-kpi"><small>Last 28 Days Revenue</small><strong>${formatINR(sumAmounts(last28Days))}</strong><span>Completed orders</span></div>
         <div class="kpi revenue-kpi"><small>Last 1 Year Revenue</small><strong>${formatINR(sumAmounts(lastYear))}</strong><span>Completed orders</span></div>
       </div>

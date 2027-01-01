@@ -20,7 +20,7 @@ export const searchSynonyms = {
 };
 
 export function expandSearchTerm(query) {
-  const normalized = String(query || "").trim().toLower().toLowerCase();
+  const normalized = String(query || "").trim().toLowerCase();
   return normalized
     .split(/\s+/)
     .flatMap((word) => [word, ...(searchSynonyms[word] ? searchSynonyms[word].split(" ") : [])])
@@ -181,6 +181,13 @@ export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summ
     `*${shopName}*`,
     `Order ID / Code: ${orderCode}`,
     `Order Time: ${summary?.orderTime || "—"}`,
+    ...(summary?.orderType
+      ? [
+        `Order Type: ${summary.orderType === "pickup" ? "Self-Pickup" : "Delivery"}`,
+        ...(summary.orderType === "delivery" ? [`Delivery Address: ${summary.address || "Not provided"}`] : [])
+      ]
+      : []),
+    ...(summary?.instructions ? [`Cooking / Order Instructions: ${summary.instructions}`] : []),
     "",
     ...items.map((item) => `${item.name}${item.variant ? ` (${item.variant})` : ""} × ${item.quantity} - ${formatINR(item.price * item.quantity)}`)
   ].join("\n");

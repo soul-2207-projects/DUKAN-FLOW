@@ -8,8 +8,9 @@ DukanFlow is a production-oriented, static multi-tenant storefront and shop admi
 2. Open the SQL Editor and run `supabase/schema.sql`.
 3. Run `supabase/voucher_upgrade.sql` in the SQL Editor to add voucher validation and usage tracking.
 4. Run `supabase/theme_activation_upgrade.sql` to add PIN-protected shop activation and storefront theme settings.
-5. In Supabase Auth URL Configuration, add the deployed domain and `localhost`/preview domains to the allowed redirect URLs.
-6. Create a first super-admin account through the Supabase dashboard, then run:
+5. Run `supabase/jan1_ordering_upgrade.sql` after the schema and existing upgrades to enable pickup/instructions and the pending-first order flow.
+6. In Supabase Auth URL Configuration, add the deployed domain and `localhost`/preview domains to the allowed redirect URLs.
+7. Create a first super-admin account through the Supabase dashboard, then run:
 
 ```sql
 update public.profiles
@@ -17,7 +18,7 @@ set role = 'super_admin'
 where email = 'admin@example.com';
 ```
 
-7. Add this secret to Edge Functions:
+8. Add this secret to Edge Functions:
 
 ```text
 GROQ_API_KEY=your_groq_api_key

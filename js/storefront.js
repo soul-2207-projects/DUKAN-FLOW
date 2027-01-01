@@ -19,6 +19,11 @@ let receiptHandoffPending = false;
 let receiptHandoffWentHidden = false;
 let receiptHandoffArmTimer;
 let receiptHandoffToastAt = 0;
+let customerOrdersChannel = null;
+let customerOrderPollTimer = null;
+let customerOrderPollInFlight = false;
+let customerOrderPollErrorShown = false;
+const customerOrderStatuses = new Map();
 const shopThemeKeys = [
   "zomato-coral", "blinkit-green", "diwali-gold", "christmas-eve",
   "holi-fest", "eid-emerald", "midnight-canteen"
@@ -68,6 +73,7 @@ async function loadShop() {
   document.title = shop.name;
   await loadCatalog();
   renderStore();
+  startCustomerOrderWatcher();
 }
 
 async function loadCatalog() {
@@ -121,9 +127,11 @@ function readSavedCustomerOrders(notify = false) {
 function saveCustomerOrder(orderId, cancelToken) {
   try {
     const saved = readSavedCustomerOrders();
-    const next = [{ id: orderId, cancel_token: cancelToken }, ...saved.filter((order) => order.id !== orderId)].slice(0, 20);
+    const next = [{ id: orderId, cancel_token: cancelToken, status: "pending" }, ...saved.filter((order) => order.id !== orderId)].slice(0, 20);
     localStorage.setItem(customerOrdersStorageKey(), JSON.stringify(next));
+    customerOrderStatuses.set(orderId, "pending");
     updateMyOrdersButton(next.length);
+    startCustomerOrderWatcher();
     return true;
   } catch (error) {
     toast(error instanceof Error ? `Order placed, but this browser could not save it: ${error.message}` : "Order placed, but this browser could not save it.", "error");
@@ -307,12 +315,23 @@ function onSearch(event) {
 }
 
 function searchVariants(query) {
-  const terms = expandSearchTerm(query).toLowerCase().split(/\s+/).filter(Boolean);
-  return variants.filter((variant) => {
-    const text = [variant.product.name, variant.product.category, variant.product.subcategory, variant.product.search_tags]
-      .join(" ").toLowerCase();
-    return terms.some((term) => text.includes(term));
-  });
+  const normalizedQuery = String(query || "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!normalizedQuery) return getVisibleVariants();
+  const queryWords = normalizedQuery.split(" ").filter(Boolean);
+  const expandedTerms = expandSearchTerm(normalizedQuery).toLowerCase().split(/\s+/).filter(Boolean);
+  return variants
+    .map((variant, index) => {
+      const text = [variant.product.name, variant.product.category, variant.product.subcategory, variant.product.search_tags]
+        .join(" ").toLowerCase().replace(/\s+/g, " ");
+      const exactPhrase = text.includes(normalizedQuery);
+      const matchesAllWords = queryWords.every((word) => text.includes(word));
+      const matchesAnyTerm = expandedTerms.some((term) => text.includes(term));
+      const rank = exactPhrase ? 0 : matchesAllWords ? 1 : matchesAnyTerm ? 2 : -1;
+      return { variant, index, rank };
+    })
+    .filter((entry) => entry.rank >= 0)
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .map((entry) => entry.variant);
 }
 
 function changeQuantity(id, delta) {
@@ -402,22 +421,53 @@ function openMyOrders() {
 
 async function refreshCustomerOrders(target, savedOrders) {
   target.innerHTML = `<div class="skeleton"></div>`;
-  let data;
-  let error;
   try {
-    ({ data, error } = await supabase.rpc("get_customer_orders_by_tokens", {
-      p_shop_id: shop.id,
-      p_tokens: savedOrders.map((entry) => entry.cancel_token)
-    }));
+    const orders = await fetchCustomerOrders(savedOrders);
+    recordCustomerOrderStatuses(orders);
+    renderCustomerOrders(target, savedOrders, orders);
   } catch (requestError) {
     target.innerHTML = `<p class="customer-orders-error">${esc(requestError instanceof Error ? requestError.message : "Unable to load saved orders.")}</p>`;
-    return;
   }
-  if (error) {
-    target.innerHTML = `<p class="customer-orders-error">${esc(error.message)}</p>`;
-    return;
+}
+
+async function fetchCustomerOrders(savedOrders) {
+  const { data, error } = await supabase.rpc("get_customer_orders_by_tokens", {
+    p_shop_id: shop.id,
+    p_tokens: savedOrders.map((entry) => entry.cancel_token)
+  });
+  if (error) throw new Error(error.message);
+  return Array.isArray(data) ? data : data ? [data] : [];
+}
+
+function recordCustomerOrderStatuses(orders) {
+  const saved = readSavedCustomerOrders();
+  let changed = false;
+  orders.forEach((order) => {
+    const id = String(order.id || "");
+    const status = String(order.status || "").toLowerCase();
+    if (!id || !status) return;
+    const entry = saved.find((item) => item.id === id);
+    const previousStatus = customerOrderStatuses.get(id) || entry?.status || null;
+    customerOrderStatuses.set(id, status);
+    if (entry && entry.status !== status) {
+      entry.status = status;
+      changed = true;
+    }
+    if (previousStatus === "pending" && status === "confirmed") showOrderConfirmed(order);
+  });
+  if (changed) {
+    try {
+      localStorage.setItem(customerOrdersStorageKey(), JSON.stringify(saved));
+    } catch (error) {
+      if (!customerOrderPollErrorShown) {
+        toast(error instanceof Error ? error.message : "Unable to save updated order status in this browser.", "error");
+        customerOrderPollErrorShown = true;
+      }
+    }
   }
-  const orders = Array.isArray(data) ? data : data ? [data] : [];
+}
+
+function renderCustomerOrders(target, savedOrders, orders) {
   if (!orders.length) {
     target.innerHTML = `<div class="empty-state">No saved orders were found for this shop.</div>`;
     return;
@@ -429,6 +479,7 @@ async function refreshCustomerOrders(target, savedOrders) {
     const deliveryFee = Number(order.delivery_fee || 0);
     return `<article class="customer-order-card" data-customer-order="${esc(order.id)}">
       <header><div><strong>Order #${esc(order.order_code || String(order.id || "").slice(0, 8).toUpperCase())}</strong><time datetime="${esc(order.created_at || "")}">Placed ${esc(formatOrderPlacedTime(order.created_at))}</time></div><span class="customer-order-status status-${status.className}">${esc(status.label)}</span></header>
+      <p class="customer-order-details"><strong>Order Type:</strong> ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `<br><strong>Delivery Address:</strong> ${esc(order.delivery_note || "—")}`}${order.instructions ? `<br><strong>Instructions:</strong> ${esc(order.instructions)}` : ""}</p>
       <ul class="customer-order-items">${items.map((item) => {
         const quantity = Number(item.quantity ?? item.qty ?? 0);
         const price = Number(item.price ?? item.unit_price ?? 0);
@@ -483,6 +534,71 @@ async function refreshCustomerOrders(target, savedOrders) {
   });
 }
 
+function showOrderConfirmed(order) {
+  let notice = document.querySelector("#order-confirmation-notice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.id = "order-confirmation-notice";
+    notice.className = "order-confirmation-backdrop";
+    document.body.appendChild(notice);
+  }
+  notice.innerHTML = `<section class="order-confirmation-modal" role="alertdialog" aria-modal="true" aria-labelledby="order-confirmation-title">
+    <span class="order-confirmation-check" aria-hidden="true">✓</span>
+    <h2 id="order-confirmation-title">Your order has been confirmed!</h2>
+    <p>Order #${esc(order.order_code || String(order.id || "").slice(0, 8).toUpperCase())} is now being prepared by the shop.</p>
+    <button class="btn btn-primary btn-wide" type="button">Got it</button>
+  </section>`;
+  notice.querySelector("button").addEventListener("click", () => notice.remove());
+  notice.addEventListener("click", (event) => {
+    if (event.target === notice) notice.remove();
+  });
+}
+
+function startCustomerOrderWatcher() {
+  if (!shop) return;
+  if (!customerOrdersChannel) {
+    customerOrdersChannel = supabase
+      .channel(`customer-orders-${shop.id}`)
+      .on("postgres_changes", {
+        event: "UPDATE",
+        schema: "public",
+        table: "orders",
+        filter: `shop_id=eq.${shop.id}`
+      }, (payload) => {
+        const saved = readSavedCustomerOrders();
+        if (!saved.some((entry) => entry.id === payload.new.id)) return;
+        recordCustomerOrderStatuses([payload.new]);
+        pollCustomerOrderStatuses();
+      })
+      .subscribe();
+  }
+  const savedOrders = readSavedCustomerOrders();
+  if (!savedOrders.length || customerOrderPollTimer) return;
+  pollCustomerOrderStatuses();
+  customerOrderPollTimer = window.setInterval(pollCustomerOrderStatuses, 10000);
+}
+
+async function pollCustomerOrderStatuses() {
+  if (customerOrderPollInFlight) return;
+  const savedOrders = readSavedCustomerOrders();
+  if (!savedOrders.length) return;
+  customerOrderPollInFlight = true;
+  try {
+    const orders = await fetchCustomerOrders(savedOrders);
+    customerOrderPollErrorShown = false;
+    recordCustomerOrderStatuses(orders);
+    const target = document.querySelector("#customer-orders-list");
+    if (target) renderCustomerOrders(target, savedOrders, orders);
+  } catch (error) {
+    if (!customerOrderPollErrorShown) {
+      toast(error instanceof Error ? error.message : "Unable to check order status.", "error");
+      customerOrderPollErrorShown = true;
+    }
+  } finally {
+    customerOrderPollInFlight = false;
+  }
+}
+
 function reorderCustomerOrder(order) {
   let added = 0;
   let unavailable = 0;
@@ -525,14 +641,16 @@ function openCheckoutWithValues(customer) {
   appliedVoucher = null;
   const rows = Object.values(cart);
   const subtotal = rows.reduce((sum, row) => sum + row.quantity * Number(row.variant.price), 0);
-  const deliveryFee = Number(shop.delivery_fee || 0);
+  const deliveryFee = customer.order_type === "pickup" ? 0 : Number(shop.delivery_fee || 0);
   openSheet(`
     <div class="sheet-head"><h3>Checkout</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     ${rows.length ? rows.map((row) => `<div class="cart-row checkout-cart-row"><div><strong>${esc(row.variant.product.name)}</strong><small>${esc(row.variant.label)} · ${formatINR(row.variant.price)}</small></div><div class="checkout-cart-controls"><button type="button" data-cart-minus="${esc(row.variant.id)}" aria-label="Remove one">−</button><span>${row.quantity}</span><button type="button" data-cart-plus="${esc(row.variant.id)}" aria-label="Add one">+</button></div><strong>${formatINR(row.quantity * row.variant.price)}</strong></div>`).join("") : `<p class="empty-cart-message">Your cart is empty. Add an item to continue.</p>`}
     <form id="checkout-form" class="checkout-form">
       <label>Name<input name="name" value="${esc(customer.name || "")}" required></label>
       <label>Phone (10 digits)<input name="phone" value="${esc(customer.phone || "")}" pattern="[0-9]{10}" maxlength="10" required></label>
-      <label>Delivery Address / Hostel & Room<textarea name="address" required>${esc(customer.address || "")}</textarea></label>
+      <label>Order Type<select name="order_type"><option value="delivery" ${customer.order_type === "pickup" ? "" : "selected"}>Delivery</option><option value="pickup" ${customer.order_type === "pickup" ? "selected" : ""}>Self-Pickup</option></select></label>
+      <label id="checkout-address-field">Delivery Address / Hostel & Room<textarea name="address" required>${esc(customer.address || "")}</textarea></label>
+      <label>Cooking / Order Instructions<textarea name="instructions" rows="2" maxlength="500" placeholder="e.g. less spicy, extra chutney, call at gate">${esc(customer.instructions || "")}</textarea></label>
       <div class="voucher-entry">
         <label for="checkout-voucher">Voucher Code</label>
         <div class="voucher-input-row"><input id="checkout-voucher" name="voucher" placeholder="Enter code"><button class="btn btn-outline" id="apply-voucher" type="button">Apply</button><button class="btn btn-outline voucher-remove" id="remove-voucher" type="button" hidden>Remove</button></div>
@@ -552,6 +670,17 @@ function openCheckoutWithValues(customer) {
     </form>`);
   const form = document.querySelector("#checkout-form");
   const voucherInput = form.elements.voucher;
+  const orderTypeInput = form.elements.order_type;
+  const addressInput = form.elements.address;
+  const addressField = document.querySelector("#checkout-address-field");
+  const updateOrderType = () => {
+    const isDelivery = orderTypeInput.value === "delivery";
+    addressInput.required = isDelivery;
+    addressField.hidden = !isDelivery;
+    updateCheckoutSummary(subtotal);
+  };
+  orderTypeInput.addEventListener("change", updateOrderType);
+  updateOrderType();
   document.querySelector("#apply-voucher").addEventListener("click", applyVoucher);
   document.querySelector("#remove-voucher").addEventListener("click", () => {
     appliedVoucher = null;
@@ -594,7 +723,8 @@ function setVoucherMessage(message, type = "") {
 
 function updateCheckoutSummary(subtotal = checkoutSubtotal()) {
   const discount = appliedVoucher ? Number(appliedVoucher.discount_amount) : 0;
-  const deliveryFee = Number(shop.delivery_fee || 0);
+  const orderType = document.querySelector('#checkout-form [name="order_type"]')?.value;
+  const deliveryFee = orderType === "pickup" ? 0 : Number(shop.delivery_fee || 0);
   const discountRow = document.querySelector("#checkout-discount-row");
   const discountAmount = document.querySelector("#checkout-discount");
   const deliveryFeeAmount = document.querySelector("#checkout-delivery-fee");
@@ -661,7 +791,9 @@ function currentCheckoutValues() {
     name: values.get("name"),
     phone: values.get("phone"),
     address: values.get("address"),
-    voucher: values.get("voucher")
+    voucher: values.get("voucher"),
+    order_type: values.get("order_type"),
+    instructions: values.get("instructions")
   };
 }
 
@@ -679,6 +811,9 @@ async function placeOrder(event) {
     return toast("Online payments are not configured for this shop.", "error");
   }
   const method = action === "upi-whatsapp" ? "UPI" : "COD";
+  const orderType = String(form.get("order_type") || "delivery");
+  const address = orderType === "delivery" ? String(form.get("address") || "").trim() : "";
+  const instructions = String(form.get("instructions") || "").trim();
   const voucherCode = String(form.get("voucher") || "").trim().toUpperCase();
   if (voucherCode && (!appliedVoucher || appliedVoucher.code !== voucherCode)) {
     setVoucherMessage("Apply the voucher code before placing your order.", "error");
@@ -704,7 +839,9 @@ async function placeOrder(event) {
     p_payment_method: method,
     p_voucher_code: appliedVoucher?.code || null,
     p_items: items,
-    p_cancel_token: cancelToken
+    p_cancel_token: cancelToken,
+    p_order_type: orderType,
+    p_instructions: instructions || null
   });
   if (error) {
     closeHandoffWindows(handoffWindows);
@@ -724,7 +861,7 @@ async function placeOrder(event) {
   const placedOrder = Array.isArray(data) ? data[0] : data;
   if (placedOrder?.id) saveCustomerOrder(placedOrder.id, cancelToken);
   else toast("Order placed, but this browser could not save its order details.", "error");
-  const handoff = showReceipt(data);
+  const handoff = showReceipt(data, { orderType, address, instructions });
   if (action === "save-bill") {
     window.setTimeout(() => window.print(), 0);
     return;
@@ -767,7 +904,7 @@ function navigateHandoffWindows(windows, method, handoff) {
   return true;
 }
 
-function showReceipt(result) {
+function showReceipt(result, orderDetails) {
   window.clearTimeout(receiptHandoffArmTimer);
   receiptHandoffPending = false;
   receiptHandoffWentHidden = false;
@@ -792,6 +929,9 @@ function showReceipt(result) {
   const total = Number(receipt.total_amount ?? (Math.max(0, subtotal - discount) + deliveryFee));
   const voucherCode = receipt.voucher_code || appliedVoucher?.code || "";
   const method = receipt.payment_method || "COD";
+  const orderType = receipt.order_type || orderDetails.orderType;
+  const address = receipt.delivery_note || orderDetails.address;
+  const instructions = receipt.instructions || orderDetails.instructions;
   const orderTime = formatOrderPlacedTime(receipt.created_at);
   const progress = Math.min(100, Number(receipt.loyalty_progress || 0));
   const upiLink = buildUpiLink(shop.upi_id, shop.name, total, receipt.order_code);
@@ -801,12 +941,16 @@ function showReceipt(result) {
     receipt.order_code,
     orderItems,
     total,
-    { subtotal, discount, deliveryFee, voucherCode, orderTime }
+    { subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions }
   );
   openSheet(`
     <div class="receipt">
-      <div class="sheet-head"><h3>Customer Digital Bill</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="sheet-head"><h3>Order Confirmation</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div class="receipt-branding">${shopLogoMarkup("receipt-shop-logo")}<div><strong>${esc(shop.name)}</strong><small>${esc(receipt.order_code)}</small></div></div>
+      <div class="handoff-instructions"><strong>Order status: Pending</strong><ol><li>Your order is saved and waiting for the shop.</li><li>Tap <strong>Send</strong> in WhatsApp to send your order to the shop.</li></ol></div>
+      <div class="receipt-line"><span>Order Type</span><strong>${orderType === "pickup" ? "Self-Pickup" : "Delivery"}</strong></div>
+      ${orderType === "delivery" ? `<div class="receipt-line"><span>Delivery Address</span><strong>${esc(address)}</strong></div>` : ""}
+      ${instructions ? `<div class="receipt-line"><span>Instructions</span><strong>${esc(instructions)}</strong></div>` : ""}
       <div class="receipt-line"><span>Order Time</span><strong>${esc(orderTime)}</strong></div>
       ${orderItems.map((item) => `<div class="receipt-line"><span>${esc(item.name)}${item.variant ? ` (${esc(item.variant)})` : ""} × ${item.quantity}</span><strong>${formatINR(item.price * item.quantity)}</strong></div>`).join("")}
       <div class="receipt-line"><span>Subtotal</span><strong>${formatINR(subtotal)}</strong></div>
@@ -817,7 +961,7 @@ function showReceipt(result) {
       <div class="milestone"><span style="width:${progress}%"></span></div>
       <small>Customer milestone progress</small>
       ${method === "UPI" && shop.upi_id && window.QRCode ? `<div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div>` : ""}
-      <div class="receipt-actions"><button class="btn btn-primary btn-wide" id="receipt-handoff" type="button">${method === "UPI" ? "Pay via UPI & Share on WhatsApp" : "Cash on Delivery & Share on WhatsApp"}</button><button class="btn btn-outline btn-wide" id="print-bill" type="button">Save / Download Bill</button></div>
+      <div class="receipt-actions"><button class="btn btn-primary btn-wide" id="receipt-handoff" type="button">${method === "UPI" ? "Pay via UPI & Send Order" : "Open WhatsApp to Send Order"}</button><button class="btn btn-outline btn-wide" id="print-bill" type="button">Save / Download Bill</button></div>
     </div>`);
   document.querySelectorAll(".receipt-shop-logo[src]").forEach((image) => image.addEventListener("error", () => {
     const fallback = document.createElement("span");
@@ -857,11 +1001,6 @@ function resetStorefrontAfterOrder() {
   renderCartBar();
 }
 
-function closeReceiptModal() {
-  const backdrop = document.querySelector(".bottom-sheet-backdrop");
-  if (backdrop?.querySelector(".receipt")) closeSheet();
-}
-
 function handleReceiptHandoff(method, handoff) {
   const windows = reserveHandoffWindows(method);
   if (!windows || !navigateHandoffWindows(windows, method, handoff)) {
@@ -879,9 +1018,8 @@ function finishReceiptHandoff() {
   receiptHandoffArmTimer = window.setTimeout(() => {
     if (!receiptHandoffWentHidden) receiptHandoffPending = false;
   }, 10000);
-  closeReceiptModal();
   resetStorefrontAfterOrder();
-  toast("Order sent! Thank you for ordering.");
+  toast("Your order is Pending. Tap Send in WhatsApp to send it to the shop.");
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -894,12 +1032,15 @@ document.addEventListener("visibilitychange", () => {
   if (!receiptHandoffWentHidden) return;
   receiptHandoffPending = false;
   receiptHandoffWentHidden = false;
-  closeReceiptModal();
-  resetStorefrontAfterOrder();
   if (Date.now() - receiptHandoffToastAt >= 3000) {
-    toast("Order sent! Thank you for ordering.");
+    toast("Your order is still Pending. Tap Send in WhatsApp to send it to the shop.");
   }
 });
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") pollCustomerOrderStatuses();
+});
+window.addEventListener("focus", pollCustomerOrderStatuses);
 
 document.addEventListener("click", (event) => {
   const button = event.target.closest("#my-orders,#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump]");
