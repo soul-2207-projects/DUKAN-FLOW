@@ -73,7 +73,7 @@ function openPasswordChange() {
 
 async function render() {
   app.innerHTML = `
-    <header class="admin-head"><div><small>DukanFlow</small><h1>Super Admin</h1></div><button class="btn btn-primary" id="onboard">+ 5-Minute Onboard</button></header>
+    <header class="admin-head"><div class="admin-brand"><img class="platform-brand-logo" src="assets/dukanava-logo.png.png" alt=""><div><small>Dukanava</small><h1>Super Admin</h1></div></div><button class="btn btn-primary" id="onboard">+ 5-Minute Onboard</button></header>
     <div id="kpis" class="kpi-grid superadmin-kpis"><div class="kpi"><small>Loading</small><strong>—</strong></div></div>
     <div id="shops-list" style="margin-top:14px"><div class="skeleton"></div></div>`;
   document.querySelector("#onboard").addEventListener("click", openOnboard);

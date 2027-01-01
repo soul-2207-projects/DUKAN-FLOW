@@ -207,10 +207,10 @@ export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summ
 export function buildUpiLink(upiId, name, amount, orderCode) {
   const params = new URLSearchParams({
     pa: upiId || "",
-    pn: name || "DukanFlow Shop",
+    pn: name || "Dukanava Shop",
     am: Number(amount || 0).toFixed(2),
     tr: orderCode || "",
-    tn: `DukanFlow order ${orderCode || ""}`,
+    tn: `Dukanava order ${orderCode || ""}`,
     cu: "INR"
   });
   return `upi://pay?${params}`;

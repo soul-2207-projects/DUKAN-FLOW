@@ -65,7 +65,7 @@ async function init() {
     ownedShops[0] || null;
   if (error || !shopRow) {
     if (error) toast(error.message, "error");
-    app.innerHTML = `<div class="empty-state"><h2>No shop linked</h2><p>Complete shop activation or contact the DukanFlow administrator.</p></div>`;
+    app.innerHTML = `<div class="empty-state"><h2>No shop linked</h2><p>Complete shop activation or contact the Dukanava administrator.</p></div>`;
     return;
   }
   if (shopRow.subscription_status === "paused") {

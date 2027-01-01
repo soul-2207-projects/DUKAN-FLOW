@@ -39,8 +39,8 @@ function getShopSlug() {
 function renderLanding() {
   app.innerHTML = `
     <main class="landing"><section class="landing-card">
-      <span class="brand-mark" style="margin:auto">D</span>
-      <h1>DukanFlow</h1>
+      <img class="platform-brand-logo landing-brand-logo" src="assets/dukanava-logo.png.png" alt="Dukanava">
+      <h1>Dukanava</h1>
       <p>Your neighborhood shop, now just a tap away.</p>
       <a class="btn btn-primary" href="login.html" style="display:inline-block;text-decoration:none">Partner Portal</a>
     </section></main>`;
@@ -116,8 +116,7 @@ function readSavedCustomerOrders(notify = false) {
     if (!Array.isArray(saved)) throw new Error("Saved orders are not in the expected format.");
     return saved
       .filter((entry) => entry && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(entry.id) &&
-        /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(entry.cancel_token))
-      .slice(0, 20);
+        /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(entry.cancel_token));
   } catch (error) {
     if (notify) toast(error instanceof Error ? error.message : "Unable to read saved orders from this browser.", "error");
     return [];
@@ -127,7 +126,7 @@ function readSavedCustomerOrders(notify = false) {
 function saveCustomerOrder(orderId, cancelToken) {
   try {
     const saved = readSavedCustomerOrders();
-    const next = [{ id: orderId, cancel_token: cancelToken, status: "pending" }, ...saved.filter((order) => order.id !== orderId)].slice(0, 20);
+    const next = [{ id: orderId, cancel_token: cancelToken, status: "pending" }, ...saved.filter((order) => order.id !== orderId)];
     localStorage.setItem(customerOrdersStorageKey(), JSON.stringify(next));
     customerOrderStatuses.set(orderId, "pending");
     updateMyOrdersButton(next.length);
@@ -180,6 +179,7 @@ function renderStore() {
     searchQuery = "";
     renderStore();
   }));
+  document.querySelector("#my-orders").addEventListener("click", openMyOrders);
   document.querySelector("#search-input").addEventListener("input", onSearch);
   bindProductImageFallbacks(app);
   app.querySelectorAll("img.shop-logo").forEach((image) => image.addEventListener("error", () => {
@@ -249,9 +249,9 @@ function renderProducts(list = getVisibleVariants()) {
           ${productVariants.map((item) => `<button class="variant-pill ${item.id === variant.id ? "active" : ""}" data-variant="${esc(item.id)}" aria-pressed="${item.id === variant.id}">${esc(item.label)}</button>`).join("")}
         </div>
         <div class="product-price">${formatINR(variant.price)}</div>
-        ${!inStock ? replacement
+        ${!inStock ? `<span class="badge out-badge">Out of Stock</span>${replacement
           ? `<button class="replacement" data-jump="${esc(replacement.id)}">Available instead: ${esc(replacement.name)} →</button>`
-          : `<span class="badge out-badge">Out of Stock</span>` : ""}
+          : ""}` : ""}
       </div>
       <div class="product-image-wrap">
         <div class="product-image">${productImage
@@ -394,10 +394,8 @@ function customerOrderItems(order) {
 
 function customerOrderStatus(order) {
   if (order.status === "cancelled") {
-    const actor = order.cancelled_by === "customer" ? "Customer" : order.cancelled_by === "shop" ? "Shop" : null;
-    const cancelledTime = order.cancelled_at ? formatOrderPlacedTime(order.cancelled_at) : "";
     return {
-      label: `${actor ? `Cancelled by ${actor}` : "Cancelled"}${cancelledTime ? ` • ${cancelledTime}` : ""}`,
+      label: "Cancelled",
       className: "cancelled"
     };
   }
@@ -431,12 +429,16 @@ async function refreshCustomerOrders(target, savedOrders) {
 }
 
 async function fetchCustomerOrders(savedOrders) {
-  const { data, error } = await supabase.rpc("get_customer_orders_by_tokens", {
-    p_shop_id: shop.id,
-    p_tokens: savedOrders.map((entry) => entry.cancel_token)
-  });
-  if (error) throw new Error(error.message);
-  return Array.isArray(data) ? data : data ? [data] : [];
+  const orders = [];
+  for (let index = 0; index < savedOrders.length; index += 20) {
+    const { data, error } = await supabase.rpc("get_customer_orders_by_tokens", {
+      p_shop_id: shop.id,
+      p_tokens: savedOrders.slice(index, index + 20).map((entry) => entry.cancel_token)
+    });
+    if (error) throw new Error(error.message);
+    orders.push(...(Array.isArray(data) ? data : data ? [data] : []));
+  }
+  return orders.sort((left, right) => new Date(right.created_at).getTime() - new Date(left.created_at).getTime());
 }
 
 function recordCustomerOrderStatuses(orders) {
@@ -1043,12 +1045,8 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("focus", pollCustomerOrderStatuses);
 
 document.addEventListener("click", (event) => {
-  const button = event.target.closest("#my-orders,#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump]");
+  const button = event.target.closest("#header-cart,#open-cart,[data-add],[data-plus],[data-minus],[data-cart-plus],[data-cart-minus],[data-variant],[data-jump]");
   if (!button) return;
-  if (button.id === "my-orders") {
-    openMyOrders();
-    return;
-  }
   if (button.id === "header-cart" || button.id === "open-cart") {
     openCheckout();
     return;

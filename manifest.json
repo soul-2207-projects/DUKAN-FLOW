@@ -1,9 +1,16 @@
 {
-  "name": "DukanFlow",
-  "short_name": "DukanFlow",
+  "name": "Dukanava",
+  "short_name": "Dukanava",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F8F9FA",
   "theme_color": "#E23744",
-  "icons": []
+  "icons": [
+    {
+      "src": "assets/dukanava-logo.png.png",
+      "sizes": "150x150",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
 }
