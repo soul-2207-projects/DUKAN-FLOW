@@ -58,6 +58,30 @@ function renderShopUnavailable() {
       </main>`;
 }
 
+function updateShopIcons() {
+  const fallbackIconUrl = new URL("assets/dukanava-logo.png.png", document.baseURI).href;
+  const iconUrl = shop.logo_url || fallbackIconUrl;
+  document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]')
+    .forEach((link) => { link.href = iconUrl; });
+
+  if (!shop.logo_url) return;
+  const manifestLink = document.querySelector('link[rel="manifest"]');
+  if (!manifestLink) return;
+
+  const manifest = {
+    name: shop.name,
+    short_name: shop.name,
+    start_url: window.location.href,
+    display: "standalone",
+    background_color: "#F8F9FA",
+    theme_color: "#E23744",
+    icons: [{ src: shop.logo_url }]
+  };
+  manifestLink.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], {
+    type: "application/manifest+json"
+  }));
+}
+
 async function loadShop() {
   const slug = getShopSlug();
   if (!slug) return renderLanding();
@@ -70,6 +94,7 @@ async function loadShop() {
   if (error || !data) return renderShopUnavailable();
   if (!["trial", "active"].includes(data.subscription_status)) return renderShopUnavailable();
   shop = data;
+  updateShopIcons();
   document.body.dataset.theme = shopThemeKeys.includes(shop.theme_key) ? shop.theme_key : "zomato-coral";
   document.title = shop.name;
   await loadCatalog();
@@ -156,11 +181,13 @@ function renderStore() {
       <div class="brand-copy"><strong>${esc(shop.name)}</strong>
       <div class="shop-status-row"><span class="status-badge storefront-open"><i class="status-dot ${shop.is_open ? "open" : ""}"></i>${shop.is_open ? "Open" : "Closed"} • COD</span><span class="delivery-pill">Delivery fee · ${Number(shop.delivery_fee || 0) > 0 ? formatINR(shop.delivery_fee) : "FREE"}</span></div>
       <small><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1116 0z"/><circle cx="12" cy="10" r="2.5"/></svg>${esc(shop.address || shop.shop_type || "Local Store")}</small></div></div>
-      <button class="my-orders-button" id="my-orders" type="button" aria-label="My Orders${savedOrdersCount ? `, ${savedOrdersCount} saved` : ""}"><span>My Orders</span><b id="my-orders-count" class="my-orders-count" ${savedOrdersCount ? "" : "hidden"}>${savedOrdersCount || ""}</b></button>
-      <button class="header-cart" id="header-cart" type="button" aria-label="Open cart">
-        <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 11.2a2 2 0 002 1.6h8.7a2 2 0 001.9-1.4L22 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
-        <span>Cart</span><b id="header-cart-count" class="header-cart-count">0</b>
-      </button>
+      <div class="shop-actions">
+        <button class="my-orders-button" id="my-orders" type="button" aria-label="My Orders${savedOrdersCount ? `, ${savedOrdersCount} saved` : ""}"><span>My Orders</span><b id="my-orders-count" class="my-orders-count" ${savedOrdersCount ? "" : "hidden"}>${savedOrdersCount || ""}</b></button>
+        <button class="header-cart" id="header-cart" type="button" aria-label="Open cart">
+          <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 11.2a2 2 0 002 1.6h8.7a2 2 0 001.9-1.4L22 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
+          <span>Cart</span><b id="header-cart-count" class="header-cart-count">0</b>
+        </button>
+      </div>
     </div>
     <div class="search-inner">
       <span class="search-icon" aria-hidden="true"><svg class="svg-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg></span>
@@ -173,6 +200,7 @@ function renderStore() {
       <div class="section-title"><h2>${category === "All" ? "Popular products" : esc(category)}</h2></div>
       <div id="product-grid" class="product-grid">${renderProducts()}</div>
     </main>
+    <footer class="store-footer">Powered by <strong>Dukanava</strong></footer>
     `;
 
   document.querySelectorAll("[data-category]").forEach((button) => button.addEventListener("click", () => {

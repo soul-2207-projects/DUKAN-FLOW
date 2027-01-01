@@ -100,6 +100,7 @@ a{color:inherit}
 .topbar{position:sticky;top:0;z-index:30;background:linear-gradient(180deg,#FFF3F4 0%,#FFFFFF 100%);box-shadow:var(--header-shadow);padding:10px 16px 12px}
 .shop-head{max-width:1180px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .shop-brand{display:flex;align-items:center;gap:10px;min-width:0}
+.shop-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .my-orders-button{position:relative;flex:0 0 auto;min-height:40px;display:inline-flex;align-items:center;gap:7px;border:1px solid #F0D5D8;border-radius:12px;background:#fff;padding:0 10px;color:#C81E2B;font-size:11px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(28,28,28,.05)}
 .my-orders-count{min-width:18px;height:18px;display:inline-grid;place-items:center;border-radius:999px;background:#E23744;color:#fff;padding:0 5px;font-size:9px}
 .header-cart{position:relative;flex:0 0 auto;min-height:40px;display:inline-flex;align-items:center;gap:7px;border:1px solid #F0D5D8;border-radius:12px;background:#fff;padding:0 10px;color:#C81E2B;font-size:12px;font-weight:800;box-shadow:0 3px 10px rgba(28,28,28,.05)}
@@ -107,7 +108,7 @@ a{color:inherit}
 .header-cart-count{min-width:19px;height:19px;display:inline-grid;place-items:center;border-radius:999px;background:#E23744;color:#fff;padding:0 5px;font-size:10px}
 .brand-icon,.brand-mark{display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border-radius:12px;background:linear-gradient(145deg,#E23744,#C81E2B);color:#fff;font-size:18px;font-weight:800;box-shadow:0 5px 14px rgba(226,55,68,.18)}
 .shop-logo{object-fit:cover;border-radius:50%}
-.brand-icon.shop-logo{border-radius:50%;background:#fff}
+.brand-icon.shop-logo{width:56px;height:56px;flex:0 0 56px;border:1px solid rgba(15,23,42,.1);border-radius:14px;background:#fff;box-shadow:0 3px 10px rgba(15,23,42,.1)}
 .logo-monogram{display:inline-grid;place-items:center;border-radius:50%;background:linear-gradient(145deg,#E23744,#C81E2B);color:#fff;font-weight:800;letter-spacing:.4px}
 .brand-icon.shop-logo.logo-monogram{background:linear-gradient(145deg,#E23744,#C81E2B)}
 .brand-icon.logo-monogram{font-size:14px}
@@ -116,6 +117,8 @@ a{color:inherit}
 .brand-copy span{display:block;margin-top:2px;color:var(--muted);font-size:11px;font-weight:600}
 .brand-copy small{display:flex;align-items:center;max-width:420px;margin-top:5px;color:#64748B;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brand-copy small .svg-icon{width:13px;height:13px;margin-right:4px;flex:0 0 13px;color:#E23744}
+.store-footer{padding:18px 16px 28px;color:var(--muted-light);font-size:10px;font-weight:600;letter-spacing:.15px;text-align:center}
+.store-footer strong{color:var(--muted);font-weight:700}
 .shop-status-row{display:flex;align-items:center;gap:6px;margin-top:5px;flex-wrap:wrap}
 .status-badge.storefront-open{height:22px;border-radius:999px;background:#EAF8F3;color:#137957;padding:0 8px}
 .delivery-pill{min-height:22px;display:inline-flex;align-items:center;border:1px solid #F3DADD;border-radius:999px;background:#FFF9FA;color:#8A3A42;padding:3px 8px;font-size:9px;font-weight:700;white-space:nowrap}
@@ -729,6 +732,7 @@ a{color:inherit}
 
 @media(min-width:700px){
   .topbar{padding:12px 20px}
+  .brand-icon.shop-logo{width:64px;height:64px;flex-basis:64px}
   .search-wrap{top:68px;padding:10px 20px 10px}
   .category-strip{padding-left:20px;padding-right:20px}
   .store-main{padding-left:20px;padding-right:20px}
