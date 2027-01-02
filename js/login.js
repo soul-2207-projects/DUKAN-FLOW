@@ -13,6 +13,7 @@ const recoveryForm = document.querySelector("#recovery-form");
 const recoveryMessage = document.querySelector("#recovery-message");
 let recoveryMode = hasRecoveryMarker();
 const pausedAccountMessage = "Your shop account is currently paused. Please renew your subscription to reactivate access.";
+const adminOrderReturnPathKey = "dukanflow_admin_order_return_to";
 
 supabase.auth.onAuthStateChange((event) => {
   if (event === "PASSWORD_RECOVERY" || hasRecoveryMarker()) showRecoveryView();
@@ -85,7 +86,34 @@ async function redirectForUser(user) {
       return;
     }
   }
-  location.href = profile?.role === "super_admin" ? "/superadmin" : "/admin";
+  if (profile?.role === "super_admin") {
+    try {
+      sessionStorage.removeItem(adminOrderReturnPathKey);
+    } catch (error) {
+      console.error("Could not clear the requested admin order link.", error);
+    }
+    location.href = "/superadmin";
+    return;
+  }
+  location.href = profile?.role === "shopkeeper" ? consumeAdminOrderReturnPath() : "/admin";
+}
+
+function consumeAdminOrderReturnPath() {
+  let returnPath;
+  try {
+    returnPath = sessionStorage.getItem(adminOrderReturnPathKey);
+    sessionStorage.removeItem(adminOrderReturnPathKey);
+  } catch (error) {
+    console.error("Could not restore the requested admin order link.", error);
+    return "/admin";
+  }
+  if (!returnPath) return "/admin";
+
+  const destination = new URL(returnPath, window.location.origin);
+  if (destination.origin !== window.location.origin ||
+      destination.pathname !== "/admin" ||
+      !destination.searchParams.has("order")) return "/admin";
+  return `${destination.pathname}${destination.search}`;
 }
 
 function escapeLikePattern(value) {

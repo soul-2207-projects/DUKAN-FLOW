@@ -10,6 +10,9 @@ let ownedShops = [];
 let activeOrderFilter = "pending";
 let orderSearchQuery = "";
 const starterPasswordNoticeKey = "dukanflow_starter_password_notice_dismissed";
+const adminOrderReturnPathKey = "dukanflow_admin_order_return_to";
+let initialOrderDeepLink = "";
+let exactOrderSearchQuery = "";
 const orderStatuses = ["all", "pending", "confirmed", "completed", "cancelled"];
 const orderStatusLabels = { all: "All", pending: "Pending", confirmed: "Confirmed", completed: "Delivered", cancelled: "Cancelled" };
 
@@ -45,7 +48,17 @@ async function init() {
     window.location.assign(url.href);
   });
   const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData.session) return location.href = "/login";
+  if (!sessionData.session) {
+    const requestedOrder = new URLSearchParams(location.search).get("order");
+    if (requestedOrder !== null) {
+      try {
+        sessionStorage.setItem(adminOrderReturnPathKey, `/admin?order=${encodeURIComponent(requestedOrder)}`);
+      } catch (error) {
+        console.error("Could not preserve the requested admin order link.", error);
+      }
+    }
+    return location.href = "/login";
+  }
   user = sessionData.session.user;
   const { data: profile, error: profileError } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
   if (profileError) {
@@ -85,6 +98,11 @@ async function init() {
     return;
   }
   shop = shopRow;
+  initialOrderDeepLink = new URLSearchParams(location.search).get("order")?.trim() || "";
+  if (initialOrderDeepLink) {
+    activeOrderFilter = "all";
+    exactOrderSearchQuery = initialOrderDeepLink;
+  }
   renderShopSwitcher();
   renderNav();
   renderTab();
@@ -197,6 +215,8 @@ async function renderTab() {
 }
 
 async function renderOrders(filter = activeOrderFilter) {
+  const deepLinkOrder = initialOrderDeepLink;
+  initialOrderDeepLink = "";
   activeOrderFilter = filter;
   head("Orders");
   app.append(document.querySelector("#admin-order-search-template").content.cloneNode(true));
@@ -209,7 +229,8 @@ async function renderOrders(filter = activeOrderFilter) {
   searchInput.addEventListener("input", () => {
     orderSearchQuery = searchInput.value;
     clearSearchButton.hidden = !orderSearchQuery;
-    applyOrderSearch(document.querySelector("#order-list"), filter, orderSearchQuery);
+    applyOrderSearch(document.querySelector("#order-list"), filter, orderSearchQuery,
+      orderSearchQuery === exactOrderSearchQuery ? exactOrderSearchQuery : "");
   });
   clearSearchButton.addEventListener("click", () => {
     orderSearchQuery = "";
@@ -244,7 +265,7 @@ async function renderOrders(filter = activeOrderFilter) {
   list.innerHTML = (orders || []).length ? orders.map((order) => {
     const mapsUrl = orderDeliveryMapsUrl(order);
     return `
-    <article class="order-card" data-order="${esc(order.id)}" data-phone="${esc(order.customer_phone)}" data-order-search="${esc(`Order #${orderDisplayCode(order)} ${orderDisplayCode(order)} ${order.customer_name || ""} ${order.customer_phone || ""}`.toLocaleLowerCase())}">
+    <article class="order-card" data-order="${esc(order.id)}" data-order-code="${esc(orderDisplayCode(order).toLocaleLowerCase())}" data-phone="${esc(order.customer_phone)}" data-order-search="${esc(`Order #${orderDisplayCode(order)} ${orderDisplayCode(order)} ${order.customer_name || ""} ${order.customer_phone || ""}`.toLocaleLowerCase())}">
       <header>
         <div class="order-heading">
           <strong class="order-code">Order #${esc(orderDisplayCode(order))}</strong>
@@ -267,7 +288,13 @@ async function renderOrders(filter = activeOrderFilter) {
       </div>` : ""}
     </article>`;
   }).join("") : `<div class="empty-state">${esc(orderEmptyMessage(filter))}</div>`;
-  applyOrderSearch(list, filter, orderSearchQuery);
+  if (deepLinkOrder) {
+    orderSearchQuery = deepLinkOrder;
+    searchInput.value = deepLinkOrder;
+    clearSearchButton.hidden = false;
+  }
+  applyOrderSearch(list, filter, orderSearchQuery,
+    orderSearchQuery === exactOrderSearchQuery ? exactOrderSearchQuery : "");
   list.querySelectorAll("[data-order]").forEach((card) => {
     card.querySelector("[data-confirm]")?.addEventListener("click", () => changeOrder(card.dataset.order, "confirmed", filter, card));
     card.querySelector("[data-deliver]")?.addEventListener("click", () => changeOrder(card.dataset.order, "completed", filter, card));
@@ -286,12 +313,16 @@ async function renderOrders(filter = activeOrderFilter) {
   });
 }
 
-function applyOrderSearch(list, filter, query) {
+function applyOrderSearch(list, filter, query, exactOrderCode = "") {
   const normalizedQuery = query.trim().toLocaleLowerCase();
+  const normalizedOrderCode = exactOrderCode.trim().toLocaleLowerCase();
   const cards = [...list.querySelectorAll(".order-card")];
-  const matchingCards = cards.filter((card) => card.dataset.orderSearch.includes(normalizedQuery));
+  const matchesQuery = (card) => normalizedOrderCode
+    ? card.dataset.orderCode === normalizedOrderCode
+    : card.dataset.orderSearch.includes(normalizedQuery);
+  const matchingCards = cards.filter(matchesQuery);
   cards.forEach((card) => {
-    card.hidden = !card.dataset.orderSearch.includes(normalizedQuery);
+    card.hidden = !matchesQuery(card);
   });
 
   const searchEmpty = list.querySelector("[data-order-search-empty]");

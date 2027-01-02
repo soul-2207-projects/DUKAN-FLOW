@@ -1050,6 +1050,7 @@ function showReceipt(result, orderDetails) {
     total,
     {
       subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions, mapsUrl, paymentMode,
+      manageOrderUrl: `${window.location.origin}/admin?order=${encodeURIComponent(receipt.order_code)}`,
       lat: receipt.lat ?? orderDetails.lat,
       lng: receipt.lng ?? orderDetails.lng
     }

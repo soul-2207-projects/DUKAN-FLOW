@@ -250,7 +250,8 @@ export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summ
       ? [`Discount: -${formatINR(discount)}${summary?.voucherCode ? ` (${summary.voucherCode})` : ""}`]
       : []),
     `Delivery Fee: ${deliveryFee > 0 ? formatINR(deliveryFee) : "FREE"}`,
-    `*Grand Total: ${formatINR(total)}*`
+    `*Grand Total: ${formatINR(total)}*`,
+    ...(summary?.manageOrderUrl ? [`🔗 Manage Order: ${summary.manageOrderUrl}`] : [])
   ];
   const billMessage = `${message}${summaryLines.length ? `\n${summaryLines.join("\n")}` : ""}`;
   return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(billMessage)}`;
