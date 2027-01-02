@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
-import { esc, formatINR, uploadProductImage, uploadShopLogo as uploadShopLogoFile, toast, buildWhatsAppBill, buildUpiLink, shopMonogram, isGoogleMapsUrl } from "./utils.js";
+import { esc, formatINR, uploadProductImage, uploadShopLogo as uploadShopLogoFile, toast, buildWhatsAppBill, buildUpiLink, buildDeliveryMapsUrl, shopMonogram, isGoogleMapsUrl } from "./utils.js";
 import { getCuratedFoodImage, resolveAutoProductImage } from "./foodImages.js";
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -241,7 +241,9 @@ async function renderOrders(filter = activeOrderFilter) {
     document.querySelector(`[data-count="${orderStatuses[index]}"]`).textContent = result.error ? "!" : String(result.count ?? 0);
   });
   const list = document.querySelector("#order-list");
-  list.innerHTML = (orders || []).length ? orders.map((order) => `
+  list.innerHTML = (orders || []).length ? orders.map((order) => {
+    const mapsUrl = orderDeliveryMapsUrl(order);
+    return `
     <article class="order-card" data-order="${esc(order.id)}" data-phone="${esc(order.customer_phone)}" data-order-search="${esc(`Order #${orderDisplayCode(order)} ${orderDisplayCode(order)} ${order.customer_name || ""} ${order.customer_phone || ""}`.toLocaleLowerCase())}">
       <header>
         <div class="order-heading">
@@ -253,7 +255,7 @@ async function renderOrders(filter = activeOrderFilter) {
       </header>
       ${order.status === "cancelled" ? `<div class="order-cancellation-banner"><strong>${order.cancelled_by === "customer" ? "Cancelled by Customer" : order.cancelled_by === "shop" ? "Cancelled by Shop" : "Cancelled"} • </strong><time>${esc(formatOrderDateTime(order.cancelled_at))}</time></div>` : ""}
       <p><a href="tel:+91${esc(order.customer_phone)}" style="display:inline-flex;align-items:center;gap:6px"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 00-1 1c0 9.4 7.6 17 17 17a1 1 0 001-1v-3l-4-1-1.5 2A13 13 0 016 7l2-1-1-3z"/></svg>+91 ${esc(order.customer_phone)}</a><br><small>${order.order_type === "pickup" ? "Order Type: Self-Pickup" : `Order Type: Delivery · Address: ${esc(order.delivery_note || "—")}`}</small>${order.instructions ? `<br><small>Cooking / Order Instructions: ${esc(order.instructions)}</small>` : ""}</p>
-      ${order.order_type !== "pickup" && isGoogleMapsUrl(order.customer_maps_url) ? `<a class="btn btn-outline order-map-link" href="${esc(order.customer_maps_url)}" target="_blank" rel="noopener noreferrer">📍 Open in Maps</a>` : ""}
+      ${mapsUrl ? `<a class="btn btn-outline order-map-link" href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">📍 Open in Maps</a>` : ""}
       <p><strong>${esc(order.payment_mode || (order.payment_method === "UPI" ? `UPI Prepayment — ${formatINR(order.total_amount)}` : "Cash on Delivery"))}</strong></p>
       ${renderOrderBreakdown(order)}
       ${order.status !== "cancelled" || blockedPhones.has(order.customer_phone) ? `<div class="order-actions">
@@ -263,7 +265,8 @@ async function renderOrders(filter = activeOrderFilter) {
         ${order.status !== "cancelled" ? `<button class="btn btn-outline" data-print>Print / Share</button>` : ""}
         ${blockedPhones.has(order.customer_phone) ? `<button class="btn btn-outline" data-unblock>Unblock</button>` : order.status !== "cancelled" ? `<button class="btn btn-outline" data-block>Block Phone</button>` : ""}
       </div>` : ""}
-    </article>`).join("") : `<div class="empty-state">${esc(orderEmptyMessage(filter))}</div>`;
+    </article>`;
+  }).join("") : `<div class="empty-state">${esc(orderEmptyMessage(filter))}</div>`;
   applyOrderSearch(list, filter, orderSearchQuery);
   list.querySelectorAll("[data-order]").forEach((card) => {
     card.querySelector("[data-confirm]")?.addEventListener("click", () => changeOrder(card.dataset.order, "confirmed", filter, card));
@@ -314,6 +317,7 @@ function printDeliverySlip(order) {
   const storeUrl = `${location.origin}/?shop=${encodeURIComponent(shop.slug)}`;
   const orderCode = orderDisplayCode(order);
   const orderTime = formatOrderDateTime(order.created_at);
+  const mapsUrl = orderDeliveryMapsUrl(order);
   const slip = document.createElement("div");
   slip.className = "print-slip";
   slip.innerHTML = `
@@ -322,7 +326,7 @@ function printDeliverySlip(order) {
     <p><strong>Customer:</strong> ${esc(order.customer_name)}<br><strong>Phone:</strong> ${esc(order.customer_phone)}<br><strong>Order Type:</strong> ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `<br><strong>Address:</strong> ${esc(order.delivery_note || "—")}`}${order.instructions ? `<br><strong>Cooking / Order Instructions:</strong> ${esc(order.instructions)}` : ""}</p>
     ${renderOrderBreakdown(order)}
     ${order.payment_method === "COD" ? `<h3>COD Amount Due: ${formatINR(order.total_amount)}</h3>` : "<p>Paid via UPI</p>"}
-    ${order.order_type !== "pickup" && isGoogleMapsUrl(order.customer_maps_url) ? `<a class="btn btn-outline order-map-link" href="${esc(order.customer_maps_url)}" target="_blank" rel="noopener noreferrer">📍 Open in Maps</a>` : ""}
+    ${mapsUrl ? `<a class="btn btn-outline order-map-link" href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">📍 Open in Maps</a>` : ""}
     ${shop.upi_id ? `<div id="delivery-upi-qr" style="display:grid;place-items:center"></div>` : ""}
     <div id="delivery-order-qr" style="display:grid;place-items:center;margin-top:12px"></div>
     <button class="btn btn-primary" id="delivery-whatsapp">${order.order_type === "pickup" ? "Share Order on WhatsApp" : "Forward to Delivery Boy on WhatsApp"}</button>
@@ -337,11 +341,21 @@ function printDeliverySlip(order) {
     bindLogoFallbacks(slip);
   }
   slip.querySelector("#delivery-whatsapp").addEventListener("click", () => {
-    const details = `${shop.name} Order\nOrder #${orderCode}\nPlaced ${orderTime}\n${order.customer_name}\n${order.customer_phone}\nOrder Type: ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `\nDelivery Address: ${order.delivery_note || "—"}${isGoogleMapsUrl(order.customer_maps_url) ? `\nGoogle Maps Pin: ${order.customer_maps_url}` : ""}`}${order.instructions ? `\nCooking / Order Instructions: ${order.instructions}` : ""}\nCOD: ${formatINR(order.total_amount)}`;
+    const details = `${shop.name} Order\nOrder #${orderCode}\nPlaced ${orderTime}\n${order.customer_name}\n${order.customer_phone}\nOrder Type: ${order.order_type === "pickup" ? "Self-Pickup" : "Delivery"}${order.order_type === "pickup" ? "" : `\nDelivery Address: ${order.delivery_note || "—"}${mapsUrl ? `\nGoogle Maps Pin: ${mapsUrl}` : ""}`}${order.instructions ? `\nCooking / Order Instructions: ${order.instructions}` : ""}\nCOD: ${formatINR(order.total_amount)}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(details)}`, "_blank");
   });
   window.print();
   setTimeout(() => slip.remove(), 500);
+}
+
+function orderDeliveryMapsUrl(order) {
+  if (order.order_type === "pickup") return "";
+  return buildDeliveryMapsUrl({
+    lat: order.lat,
+    lng: order.lng,
+    mapsUrl: order.customer_maps_url,
+    address: order.delivery_note
+  });
 }
 
 function orderDisplayCode(order) {

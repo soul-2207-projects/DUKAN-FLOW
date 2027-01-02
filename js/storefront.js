@@ -1048,7 +1048,11 @@ function showReceipt(result, orderDetails) {
     receipt.order_code,
     orderItems,
     total,
-    { subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions, mapsUrl, paymentMode }
+    {
+      subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions, mapsUrl, paymentMode,
+      lat: receipt.lat ?? orderDetails.lat,
+      lng: receipt.lng ?? orderDetails.lng
+    }
   );
   const whatsappBill = new URL(whatsappBillUrl);
   const whatsappPhone = normalizeIndianWhatsAppPhone(shop.whatsapp_number).replace(/\D/g, "");
@@ -1060,7 +1064,7 @@ function showReceipt(result, orderDetails) {
     : `https://web.whatsapp.com/send?${whatsappQuery}`;
   const whatsappTarget = isMobile ? "" : `target="_blank" rel="noopener"`;
   const whatsappFallback = isMobile
-    ? `<a class="receipt-whatsapp-fallback" href="${esc(`https://api.whatsapp.com/send?${whatsappQuery}`)}">WhatsApp didn't open? Tap here</a>`
+    ? `<a class="receipt-whatsapp-fallback" data-whatsapp-order href="${esc(`https://api.whatsapp.com/send?${whatsappQuery}`)}" target="_blank" rel="noopener">WhatsApp didn't open? Tap here</a>`
     : "";
   openSheet(`
     <div class="receipt">
@@ -1083,11 +1087,20 @@ function showReceipt(result, orderDetails) {
       ${method === "UPI" && shop.upi_id ? `<div class="receipt-upi-payment"><strong>Pay ${formatINR(total)} by UPI</strong><div class="receipt-line"><span>Order Number</span><strong>${esc(receipt.order_code)}</strong></div><div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div><button class="btn btn-outline" id="copy-upi-id" type="button">Copy UPI ID</button><small>Scan to pay the exact amount. Please attach your payment screenshot when sending this order in WhatsApp.</small></div>` : ""}
       <div class="receipt-actions">
         ${method === "UPI" ? `<a class="btn btn-primary btn-wide" href="${esc(upiLink)}">Pay ${formatINR(total)} by UPI</a>` : ""}
-        <a class="btn ${method === "UPI" ? "btn-outline" : "btn-primary"} btn-wide" href="${esc(whatsappUrl)}" ${whatsappTarget}>${method === "UPI" ? "I Have Paid — Send Order on WhatsApp" : "Open WhatsApp to Send Order"}</a>
+        <a class="btn ${method === "UPI" ? "btn-outline" : "btn-primary"} btn-wide" data-whatsapp-order href="${esc(whatsappUrl)}" ${whatsappTarget}>${method === "UPI" ? "I Have Paid — Send Order on WhatsApp" : "Open WhatsApp to Send Order"}</a>
         ${whatsappFallback}
         <button class="btn btn-outline btn-wide" id="print-bill" type="button">Save / Download Bill</button>
       </div>
     </div>`);
+  document.querySelectorAll("[data-whatsapp-order]").forEach((link) => {
+    link.addEventListener("click", () => {
+      window.setTimeout(() => {
+        closeSheet();
+        resetStorefrontAfterOrder();
+        openMyOrders();
+      }, 200);
+    });
+  });
   document.querySelectorAll(".receipt-shop-logo[src]").forEach((image) => image.addEventListener("error", () => {
     const fallback = document.createElement("span");
     fallback.className = "receipt-shop-logo logo-monogram";

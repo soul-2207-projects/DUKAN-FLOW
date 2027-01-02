@@ -182,11 +182,42 @@ export function isGoogleMapsUrl(value) {
   }
 }
 
+export function buildDeliveryMapsUrl({ lat, lng, mapsUrl, address } = {}) {
+  let coordinates = [lat, lng];
+  const hasCoordinates = (values) => values.every((value) => value != null && String(value).trim() !== "") &&
+    values.every((value) => Number.isFinite(Number(value)));
+  const isValidCoordinates = (values) => hasCoordinates(values) &&
+    Number(values[0]) >= -90 && Number(values[0]) <= 90 &&
+    Number(values[1]) >= -180 && Number(values[1]) <= 180;
+
+  if (!isValidCoordinates(coordinates) && isGoogleMapsUrl(mapsUrl)) {
+    const query = new URL(String(mapsUrl)).searchParams.get("q") || "";
+    const match = query.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (match) coordinates = [match[1], match[2]];
+  }
+  if (isValidCoordinates(coordinates)) {
+    return `https://maps.google.com/?q=${Number(coordinates[0])},${Number(coordinates[1])}`;
+  }
+
+  const deliveryAddress = String(address || "").trim();
+  return deliveryAddress
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(deliveryAddress)}`
+    : "";
+}
+
 export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summary = null) {
   const normalizedPhone = normalizeIndianWhatsAppPhone(phone);
   const subtotal = Number(summary?.subtotal ?? items.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0));
   const discount = Number(summary?.discount || 0);
   const deliveryFee = Number(summary?.deliveryFee || 0);
+  const deliveryMapsUrl = summary?.orderType === "delivery"
+    ? buildDeliveryMapsUrl({
+      lat: summary.lat,
+      lng: summary.lng,
+      mapsUrl: summary.mapsUrl,
+      address: summary.address
+    })
+    : "";
   const message = [
     `*${shopName}*`,
     `Order ID / Code: ${orderCode}`,
@@ -197,7 +228,7 @@ export function buildWhatsAppBill(phone, shopName, orderCode, items, total, summ
         ...(summary.orderType === "delivery"
           ? [
             `Delivery Address: ${summary.address || "Not provided"}`,
-            ...(summary.mapsUrl ? [`Google Maps Pin: ${summary.mapsUrl}`] : [])
+            ...(deliveryMapsUrl ? [`Google Maps Pin: ${deliveryMapsUrl}`] : [])
           ]
           : [])
       ]
