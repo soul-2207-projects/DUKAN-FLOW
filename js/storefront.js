@@ -16,10 +16,6 @@ let category = "All";
 let searchQuery = "";
 const selectedVariants = {};
 let appliedVoucher = null;
-let receiptHandoffPending = false;
-let receiptHandoffWentHidden = false;
-let receiptHandoffArmTimer;
-let receiptHandoffToastAt = 0;
 let customerOrdersChannel = null;
 let customerOrderPollTimer = null;
 let customerOrderPollInFlight = false;
@@ -978,7 +974,6 @@ async function placeOrder(event) {
     quantity: row.quantity
   }));
   const cancelToken = crypto.randomUUID();
-  const handoffWindows = action === "save-bill" ? null : reserveHandoffWindows(method);
   const orderButtons = [...checkoutForm.querySelectorAll("[data-order-action]")];
   const orderButtonStates = new Map(orderButtons.map((button) => [button, button.disabled]));
   const submitter = event.submitter;
@@ -999,7 +994,6 @@ async function placeOrder(event) {
     p_customer_maps_url: customerMapsUrl || null
   });
   if (error) {
-    closeHandoffWindows(handoffWindows);
     orderButtons.forEach((button) => { button.disabled = orderButtonStates.get(button); });
     updateCheckoutSummary();
     if (appliedVoucher) {
@@ -1012,53 +1006,13 @@ async function placeOrder(event) {
   const placedOrder = Array.isArray(data) ? data[0] : data;
   if (placedOrder?.id) saveCustomerOrder(placedOrder.id, cancelToken);
   else toast("Order placed, but this browser could not save its order details.", "error");
-  const handoff = showReceipt(data, { orderType, address, instructions, mapsUrl: customerMapsUrl });
+  showReceipt(data, { orderType, address, instructions, mapsUrl: customerMapsUrl });
   if (action === "save-bill") {
     window.setTimeout(() => window.print(), 0);
-    return;
   }
-  if (!handoffWindows || !navigateHandoffWindows(handoffWindows, method, handoff)) {
-    closeHandoffWindows(handoffWindows);
-    toast("Order placed. Allow pop-ups, then use the bill action to continue.", "error");
-    return;
-  }
-  finishReceiptHandoff();
-}
-
-function reserveHandoffWindows(method) {
-  const windows = {
-    upi: method === "UPI" ? window.open("about:blank", "_blank") : null,
-    whatsapp: window.open("about:blank", "_blank")
-  };
-  if (!windows.whatsapp || (method === "UPI" && !windows.upi)) {
-    closeHandoffWindows(windows);
-    return null;
-  }
-  [windows.upi, windows.whatsapp].filter(Boolean).forEach((popup) => { popup.opener = null; });
-  return windows;
-}
-
-function closeHandoffWindows(windows) {
-  if (!windows) return;
-  [windows.upi, windows.whatsapp].filter(Boolean).forEach((popup) => {
-    if (!popup.closed) popup.close();
-  });
-}
-
-function navigateHandoffWindows(windows, method, handoff) {
-  if (!windows?.whatsapp || windows.whatsapp.closed) return false;
-  if (method === "UPI") {
-    if (!windows.upi || windows.upi.closed) return false;
-    windows.upi.location.replace(handoff.upiLink);
-  }
-  windows.whatsapp.location.replace(handoff.whatsappUrl);
-  return true;
 }
 
 function showReceipt(result, orderDetails) {
-  window.clearTimeout(receiptHandoffArmTimer);
-  receiptHandoffPending = false;
-  receiptHandoffWentHidden = false;
   const receipt = Array.isArray(result) ? result[0] : result;
   const rows = Object.values(cart);
   const orderItems = Array.isArray(receipt.items) && receipt.items.length
@@ -1088,7 +1042,7 @@ function showReceipt(result, orderDetails) {
   const orderTime = formatOrderPlacedTime(receipt.created_at);
   const progress = Math.min(100, Number(receipt.loyalty_progress || 0));
   const upiLink = buildUpiLink(shop.upi_id, shop.name, total, receipt.order_code);
-  const whatsappUrl = buildWhatsAppBill(
+  const whatsappBillUrl = buildWhatsAppBill(
     shop.whatsapp_number,
     shop.name,
     receipt.order_code,
@@ -1096,6 +1050,18 @@ function showReceipt(result, orderDetails) {
     total,
     { subtotal, discount, deliveryFee, voucherCode, orderTime, orderType, address, instructions, mapsUrl, paymentMode }
   );
+  const whatsappBill = new URL(whatsappBillUrl);
+  const whatsappPhone = normalizeIndianWhatsAppPhone(shop.whatsapp_number).replace(/\D/g, "");
+  const whatsappMessage = whatsappBill.searchParams.get("text") || "";
+  const whatsappQuery = new URLSearchParams({ phone: whatsappPhone, text: whatsappMessage }).toString();
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const whatsappUrl = isMobile
+    ? `whatsapp://send?${whatsappQuery}`
+    : `https://web.whatsapp.com/send?${whatsappQuery}`;
+  const whatsappTarget = isMobile ? "" : `target="_blank" rel="noopener"`;
+  const whatsappFallback = isMobile
+    ? `<a class="receipt-whatsapp-fallback" href="${esc(`https://api.whatsapp.com/send?${whatsappQuery}`)}">WhatsApp didn't open? Tap here</a>`
+    : "";
   openSheet(`
     <div class="receipt">
       <div class="sheet-head"><h3>Order Confirmation</h3><button class="icon-btn sheet-close" aria-label="Close"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -1114,8 +1080,13 @@ function showReceipt(result, orderDetails) {
       <div class="receipt-line"><span>Payment Mode</span><strong>${esc(paymentMode)}</strong></div>
       <div class="milestone"><span style="width:${progress}%"></span></div>
       <small>Customer milestone progress</small>
-      ${method === "UPI" && shop.upi_id && window.QRCode ? `<div class="receipt-upi-payment"><strong>Pay ${formatINR(total)} via UPI</strong><div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div><small>Scan to pay the exact amount. Please attach your payment screenshot when sending this order in WhatsApp.</small></div>` : ""}
-      <div class="receipt-actions"><button class="btn btn-primary btn-wide" id="receipt-handoff" type="button">${method === "UPI" ? `Pay ${formatINR(total)} via UPI & Send Order` : "Open WhatsApp to Send Order"}</button><button class="btn btn-outline btn-wide" id="print-bill" type="button">Save / Download Bill</button></div>
+      ${method === "UPI" && shop.upi_id ? `<div class="receipt-upi-payment"><strong>Pay ${formatINR(total)} by UPI</strong><div class="receipt-line"><span>Order Number</span><strong>${esc(receipt.order_code)}</strong></div><div id="receipt-qr" style="display:grid;place-items:center;margin:12px"></div><button class="btn btn-outline" id="copy-upi-id" type="button">Copy UPI ID</button><small>Scan to pay the exact amount. Please attach your payment screenshot when sending this order in WhatsApp.</small></div>` : ""}
+      <div class="receipt-actions">
+        ${method === "UPI" ? `<a class="btn btn-primary btn-wide" href="${esc(upiLink)}">Pay ${formatINR(total)} by UPI</a>` : ""}
+        <a class="btn ${method === "UPI" ? "btn-outline" : "btn-primary"} btn-wide" href="${esc(whatsappUrl)}" ${whatsappTarget}>${method === "UPI" ? "I Have Paid — Send Order on WhatsApp" : "Open WhatsApp to Send Order"}</a>
+        ${whatsappFallback}
+        <button class="btn btn-outline btn-wide" id="print-bill" type="button">Save / Download Bill</button>
+      </div>
     </div>`);
   document.querySelectorAll(".receipt-shop-logo[src]").forEach((image) => image.addEventListener("error", () => {
     const fallback = document.createElement("span");
@@ -1124,11 +1095,20 @@ function showReceipt(result, orderDetails) {
     image.replaceWith(fallback);
   }, { once: true }));
   if (method === "UPI" && shop.upi_id && window.QRCode) new QRCode(document.querySelector("#receipt-qr"), { text: upiLink, width: 160, height: 160 });
+  document.querySelector("#copy-upi-id")?.addEventListener("click", async () => {
+    if (!navigator.clipboard?.writeText) {
+      return toast("Copying the UPI ID is not supported in this browser.", "error");
+    }
+    try {
+      await navigator.clipboard.writeText(shop.upi_id);
+      toast("UPI ID copied.");
+    } catch (error) {
+      toast(error.message || "Could not copy the UPI ID.", "error");
+    }
+  });
   document.querySelector("#print-bill")?.addEventListener("click", () => window.print());
-  document.querySelector("#receipt-handoff")?.addEventListener("click", () => handleReceiptHandoff(method, { upiLink, whatsappUrl }));
   resetStorefrontAfterOrder();
   appliedVoucher = null;
-  return { upiLink, whatsappUrl };
 }
 
 function formatOrderPlacedTime(value) {
@@ -1154,42 +1134,6 @@ function resetStorefrontAfterOrder() {
   }
   renderCartBar();
 }
-
-function handleReceiptHandoff(method, handoff) {
-  const windows = reserveHandoffWindows(method);
-  if (!windows || !navigateHandoffWindows(windows, method, handoff)) {
-    closeHandoffWindows(windows);
-    return toast("Allow pop-ups to open the payment and WhatsApp links.", "error");
-  }
-  finishReceiptHandoff();
-}
-
-function finishReceiptHandoff() {
-  receiptHandoffPending = true;
-  receiptHandoffWentHidden = false;
-  receiptHandoffToastAt = Date.now();
-  window.clearTimeout(receiptHandoffArmTimer);
-  receiptHandoffArmTimer = window.setTimeout(() => {
-    if (!receiptHandoffWentHidden) receiptHandoffPending = false;
-  }, 10000);
-  resetStorefrontAfterOrder();
-  toast("Your order is Pending. Tap Send in WhatsApp to send it to the shop.");
-}
-
-document.addEventListener("visibilitychange", () => {
-  if (!receiptHandoffPending) return;
-  if (document.visibilityState === "hidden") {
-    receiptHandoffWentHidden = true;
-    window.clearTimeout(receiptHandoffArmTimer);
-    return;
-  }
-  if (!receiptHandoffWentHidden) return;
-  receiptHandoffPending = false;
-  receiptHandoffWentHidden = false;
-  if (Date.now() - receiptHandoffToastAt >= 3000) {
-    toast("Your order is still Pending. Tap Send in WhatsApp to send it to the shop.");
-  }
-});
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") pollCustomerOrderStatuses();

@@ -233,7 +233,7 @@ export function buildUpiLink(upiId, name, amount, orderCode) {
     cu: "INR",
     tn: `Order ${orderCode || ""}`
   });
-  return `upi://pay?${params}`;
+  return `upi://pay?${params.toString().replace(/\+/g, "%20")}`;
 }
 
 export function toast(message, type = "success") {

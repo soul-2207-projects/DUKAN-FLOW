@@ -247,6 +247,8 @@ a{color:inherit}
 .prepay-required-badge{margin:0;border:1px solid #F4C7A1;border-radius:10px;background:#FFF7ED;padding:10px 12px;color:#9A3412;font-size:12px;font-weight:800;text-align:center}
 .checkout-actions .prepay-selected{box-shadow:0 0 0 3px rgba(19,121,87,.16)}
 .receipt-actions{display:grid;gap:8px;margin-top:12px}
+.receipt-actions>a.btn{display:block;text-align:center;text-decoration:none}
+.receipt-whatsapp-fallback{display:block;color:#64748B;font-size:11px;text-align:center;text-decoration:underline}
 .receipt-upi-payment{margin:12px 0;border:1px solid #B7E4CC;border-radius:12px;background:#F0FBF5;padding:12px;text-align:center}
 .receipt-upi-payment>strong{color:#145A3B}
 .receipt-upi-payment small{display:block;color:#475569;line-height:1.5}
