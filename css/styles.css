@@ -279,7 +279,7 @@ a{color:inherit}
 
 .install-banner{position:fixed;z-index:50;left:12px;right:12px;bottom:12px;max-width:520px;margin:auto;display:flex;align-items:center;gap:10px;border:1px solid var(--store-border);border-radius:14px;background:#fff;padding:10px;box-shadow:var(--shadow)}
 .install-banner>div{flex:1}.install-banner small{display:block;color:var(--muted)}
-.toast-root{position:fixed;z-index:120;top:16px;left:50%;width:min(420px,calc(100% - 24px));transform:translateX(-50%)}
+.toast-root{position:fixed;z-index:99999 !important;top:16px;left:50%;width:min(420px,calc(100% - 24px));transform:translateX(-50%)}
 .toast{margin-bottom:8px;border-radius:10px;background:#0F172A;color:#fff;padding:12px 14px;box-shadow:var(--shadow);font-size:13px}
 .toast.error{background:var(--danger)}
 .landing{min-height:100vh;display:grid;place-items:center;padding:24px}
